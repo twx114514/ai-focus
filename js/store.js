@@ -1,0 +1,1296 @@
+// ===========================================================================
+// store.js —— 数据层。所有功能的地基。
+//
+// 为什么第一个写它：目前 js/main.js 里的分心次数和分心原因都是 Math.random()
+// 生成的。只要这一层不改，上面做多少功能显示的都是假数据。
+//
+// 设计原则：只存事实，不存推断。
+//   事实：某天几点开始、专注了多久、中途切屏几次、每次多久
+//   推断：专注度评分、热力图、峰值时段 —— 这些在读取时算，不写进存储
+// 这样将来换了算法，历史数据不用重算也不用迁移。
+// ===========================================================================
+
+(function (global) {
+    'use strict';
+
+    const KEY = 'luojiaStoreV2';
+    const LEGACY_KEY = 'luojiaData';
+
+    // -----------------------------------------------------------------------
+    // 默认结构
+    // -----------------------------------------------------------------------
+    function blank() {
+        return {
+            version: 2,
+            sessions: [],       // 专注会话
+            tasks: [],          // 任务（树形，parentId 关联）
+            distractions: [],   // 分心事件
+            commitments: [],    // 入定承诺（第 141 项）
+            reviews: [],        // 复盘（第 7、25 项）
+            notes: [],          // 闪念 / OCR / 语音记录（第 14、15、36 项）
+
+            // 今日三件事。只存 ids，任务本体还在 tasks 里，
+            // 删任务时天然失效（planIds 会过滤掉），不需要级联清理。
+            todayPlan: { day: '', ids: [] },
+
+            // 课表。slots 是节次到时间的映射，用户可以整表替换；
+            // courses 里 weekday 1=周一 … 7=周日，from/to 是节次。
+            timetable: { slots: [], courses: [] },
+            settings: {
+                focusMin: 25,
+                breakMin: 5,
+                dailyGoalMin: 120,
+                weeklyGoalMin: 750,
+                lightDistractSec: 15,   // 离开多少秒算一次轻度分心
+                heavyDistractSec: 60,   // 多少秒算重度
+                // 纸面模式：开着时除娱乐/社交外一律不记。
+                // 系统无法区分「看纸质书」和「人走了」，这个开关把判断权给用户
+                paperMode: false,
+                // AI 判站：规则表认不出的站点交给大模型判一次。
+                // 没配 Key 时主进程不会发任何请求，所以默认开着也不花钱
+                aiSiteClassify: true,
+                soundPlayMode: 'list',  // single | list | once | shuffle
+                mode: 'normal',         // normal | strict | gentle（第 157、158 项）
+                ttsWarn: true,
+                // 分心的另外两条提示通道（2026-11-22 加）。
+                // 语音只覆盖「戴着耳机/开着音箱」这一种情况；人正在浏览器里
+                // 刷视频时，应用内画什么他都看不见，只能靠系统通知和任务栏闪
+                notifyDesktop: true,    // Windows 通知中心
+                notifyFlash: true,      // 任务栏按钮闪烁
+                // 分心提示音（2026-11-25 加）。和语音播报分开：
+                // 语音要系统里有中文语音包才响，精简版 Windows 上经常没有；
+                // 这一声是本地合成的两下短音，什么机器都能响
+                notifySound: true,
+                nightMode: false,       // 第 85 项
+                highContrast: false,    // 第 109 项
+                blueLightAfter: 23,     // 几点后开蓝光过滤（第 73 项）
+
+                // 视觉层（第 81-110 项）。默认值刻意偏保守：
+                // 粒子开、动效开，但都不吃性能；毛玻璃开是因为它最出效果。
+                sceneKind: 'ink',       // ink | sakura | leaf | rain | snow | star | firefly | none
+                particles: true,        // 第 83 项总开关
+                autoPhase: true,        // 第 84 项
+                glass: true,            // 第 89 项
+                fullMotion: true,       // 第 90-92 项
+                quality: 'full',        // full | lite
+
+                // 自定义背景图的压暗比例（%）。图片本身不进存档，
+                // 存在 userData/wallpaper.jpg，这里只记压多少
+                photoDim: 55,
+
+                // 长休息：连续完成 N 个番茄之后，休息从 breakMin 换成 longBreakMin。
+                // 4 个一循环是番茄工作法的原始比例，但它对你未必合适，所以可改。
+                longBreakMin: 15,
+                longBreakEvery: 4,
+
+                // 久坐提醒。只在"没在专注"的时候响——专注的时候起身会打断那一场，
+                // 而专注结束后的休息正好是起身的时机。
+                sedentaryWarn: true,
+                sedentaryMin: 60,
+
+                // AI 聊天风格。builtin:<预设 id> 或 file:<风格库文件名>。
+                // 值本身只是"选哪一份提示词"，正文在 js/prompts.js 里解析
+                promptStyle: 'builtin:coach',
+
+                // 拆解用哪个科目视角。和 promptStyle 是两个正交维度，
+                // 2026-11-25 起一起放进「AI 任务规划与拆解」卡片，两边都要记住
+                planSubject: 'general',
+
+                // 上手清单是否被用户手动收起过。只记「收起」这一个动作：
+                // 三项做完清单自己就消失了，不需要再记「已完成」
+                setupCollapsed: false,
+                // 收没收到过浏览器扩展的上报。主进程只保留当天的记录，
+                // 所以「装过没有」必须自己记下来，不能靠 recent() 是否为空判断
+                extSeen: false,
+            },
+            streak: { lastDay: null, days: 0, cards: 1 },  // 连续打卡（第 142 项）
+            badges: [],         // 徽章（第 143、155、156 项）
+        };
+    }
+
+    let data = blank();
+    let dirty = false;
+
+    // -----------------------------------------------------------------------
+    // 读写
+    // -----------------------------------------------------------------------
+    function load() {
+        let raw = null;
+        try {
+            raw = localStorage.getItem(KEY);
+        } catch (e) {
+            console.warn('[store] 本地存储不可用，数据只存在内存里：', e.message);
+        }
+
+        if (raw) {
+            try {
+                const parsed = JSON.parse(raw);
+                // 合并默认值，防止旧版本缺字段导致后续代码读到 undefined
+                data = Object.assign(blank(), parsed);
+                data.settings = Object.assign(blank().settings, parsed.settings || {});
+                data.streak = Object.assign(blank().streak, parsed.streak || {});
+            } catch (e) {
+                console.error('[store] 数据损坏，已重置（原数据保留在 ' + KEY + '.broken）');
+                try { localStorage.setItem(KEY + '.broken', raw); } catch (_) { }
+                data = blank();
+            }
+        } else {
+            migrateLegacy();
+        }
+
+        // 每次启动都调用。启动这一刻不可能有"正在进行的专注"——
+        // 上一个进程已经没了，所以所有 endedAt 为空的记录都是僵尸。
+        recoverZombies();
+        // 启动时补一次。原来 checkBadges 只在结束一场、打卡之后调用，
+        // 于是「新加一个徽章」对老用户永远不生效——历史记录明明够了，
+        // 界面上却一直是未解锁，得再专注一场才会点亮
+        checkBadges();
+        return data;
+    }
+
+    // -----------------------------------------------------------------------
+    // 僵尸会话回收（缺口清单第 1 条）
+    //
+    // 专注开始时先写一条 session，结束时才补 minutes。如果用户直接关窗口
+    // 或者任务管理器结束进程，endSession 永远不执行，留下一条 minutes=0、
+    // endedAt=null 的记录。攒几十条之后，漏斗图"计划投入"虚高、"实际执行"
+    // 不涨，看起来像是在偷懒——而实际上只是应用没被正常关闭。
+    //
+    // 判定：启动时 endedAt 仍为空 → 必然是被强杀的，标为中断、0 分钟。
+    // 保留这条记录而不是删除，因为它仍然说明"那一刻你真的开始过"。
+    // -----------------------------------------------------------------------
+    function recoverZombies() {
+        let n = 0;
+        data.sessions.forEach((s) => {
+            if (s.endedAt) return;
+            s.endedAt = s.startedAt || new Date().toISOString();
+            s.minutes = 0;
+            s.aborted = true;
+            s.recovered = true;   // 和用户主动中断区分开，便于排查
+            n += 1;
+        });
+        if (n > 0) {
+            save();
+            console.warn(`[store] 回收 ${n} 条未正常结束的记录（已标记为中断，0 分钟）`);
+        }
+        return n;
+    }
+
+    // 把老版本的 luojiaData 搬过来。搬完不删旧的，万一搬错了还能回退
+    function migrateLegacy() {
+        let old = null;
+        try { old = JSON.parse(localStorage.getItem(LEGACY_KEY)); } catch (_) { }
+        if (!old || !Array.isArray(old.history)) return;
+
+        const today = dayKey(new Date());
+        old.history.forEach((h) => {
+            data.sessions.push({
+                id: uid(),
+                taskId: null,
+                task: h.task || '未命名',
+                plannedMin: 25,
+                minutes: Number(h.minutes) || 25,
+                startedAt: null,
+                endedAt: null,
+                day: today,               // 老数据没有日期，只能归到今天
+                distractions: 0,
+                migrated: true,
+            });
+        });
+        if (old.deepFocus) {
+            // 老数据的分心次数是随机的，不迁移。只在设置里记一笔总数备查
+            data.settings._legacyDeepFocus = old.deepFocus;
+        }
+        save();
+    }
+
+    function save() {
+        try {
+            localStorage.setItem(KEY, JSON.stringify(data));
+            dirty = false;
+        } catch (e) {
+            console.error('[store] 保存失败，可能是存储空间满了：', e.message);
+        }
+    }
+
+    function uid() {
+        return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    }
+
+    // -----------------------------------------------------------------------
+    // 时间工具
+    // -----------------------------------------------------------------------
+    function dayKey(d) {
+        const x = d instanceof Date ? d : new Date(d);
+        return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+    }
+
+    function todayKey() { return dayKey(new Date()); }
+
+    // -----------------------------------------------------------------------
+    // 会话（专注记录）
+    // -----------------------------------------------------------------------
+    function startSession({ taskId = null, task = '静心修习', plannedMin = 25 } = {}) {
+        const s = {
+            id: uid(),
+            taskId,
+            task,
+            plannedMin,
+            startedAt: new Date().toISOString(),
+            endedAt: null,
+            day: todayKey(),
+            minutes: 0,
+            distractions: 0,
+            aborted: false,
+        };
+        data.sessions.push(s);
+        save();
+        return s;
+    }
+
+    function endSession(id, { minutes, aborted = false, reason = '' } = {}) {
+        const s = data.sessions.find((x) => x.id === id);
+        if (!s) return null;
+        s.endedAt = new Date().toISOString();
+
+        // 统计口径在这里落地，别在显示层打折——显示层打折会让 CSV 和界面两个数
+        let m = Math.max(0, Math.round(minutes || 0));
+        const mode = data.settings.mode || 'normal';
+        if (aborted) {
+            // 严苛：中断这一场当没发生，一分钟都不记
+            if (mode === 'strict') m = 0;
+            // 佛系：中断也按当初计划的时长计入。这会让数字变好看，
+            // 是用户自己选的，所以照办——但 UI 上要标出来
+            else if (mode === 'gentle') m = Math.max(m, Math.round(s.plannedMin || 0));
+        }
+        s.minutes = m;
+        s.aborted = aborted;
+        // 中断原因。空字符串 = 用户没选，不是"没中断"。
+        if (reason) s.reason = reason;
+        // 只有真正完成才计入打卡
+        if (!aborted) bumpStreak();
+        save();
+        return s;
+    }
+
+    /** 中断原因通常是结束之后才选的，所以单独给一个补写入口 */
+    function setSessionReason(id, reason) {
+        const s = data.sessions.find((x) => x.id === id);
+        if (!s) return null;
+        s.reason = String(reason || '').slice(0, 20);
+        save();
+        return s;
+    }
+
+    // -----------------------------------------------------------------------
+    // 分心事件（这是"真数据"和原来随机数的分界线）
+    // -----------------------------------------------------------------------
+    function addDistraction({ sessionId = null, kind = 'switch', detail = '', seconds = 0,
+        app = '', appTitle = '', category = '', site = '', counted, level } = {}) {
+        // 只有「真的走神」才计入 session.distractions。
+        // idle（离开电脑前）、study（切到 Word/PDF 学习）、quiet（前台是自己在看纸）
+        // 这三类只是记录，不往「分心次数」里加——把纸质工作和查资料算成污点，
+        // 用户第一次看到就会不信任这份报告。
+        const isCounted = counted == null
+            ? (kind === 'switch' || kind === 'manual')
+            : Boolean(counted);
+
+        const ev = {
+            id: uid(),
+            sessionId,
+            at: new Date().toISOString(),
+            day: todayKey(),
+            kind,                      // switch | idle | study | browser | manual
+            counted: isCounted,
+            // 打扰级别。界面靠它决定「只闪一下」还是「发通知 + 说话」。
+            // 2026-11-22 之前这个字段根本没落库，monitor 传进来的 level 被丢掉，
+            // 界面拿到的 ev.level 永远是 undefined，语音因此从来没响过
+            level: level === 'heavy' ? 'heavy' : 'light',
+            detail,
+            seconds: Math.round(seconds),
+            // 以下三项靠前台窗口采样拿到。采不到（没 PowerShell、被杀软拦）时为空，
+            // 界面要能接受"只知道切走了、不知道去哪"这种记录
+            app: String(app || '').slice(0, 60),
+            appTitle: String(appTitle || '').slice(0, 120),
+            category: String(category || ''),
+            // 具体网站（只有装网页哨兵、且当时在浏览器里才有）。
+            // 有它，「分心去了 Edge」才能写成「分心去了 bilibili.com」
+            site: String(site || '').slice(0, 80),
+        };
+        data.distractions.push(ev);
+
+        const s = sessionId && data.sessions.find((x) => x.id === sessionId);
+        if (s && isCounted) s.distractions += 1;
+
+        save();
+        return ev;
+    }
+
+    /**
+     * 更新一条已有记录的时长。
+     * 为什么要这个：分心是「持续」的，人可能一去半小时不回来。
+     * 只在开始时记一条 15 秒，报告里就成了「分心 15 秒」——真实是 30 分钟。
+     * 所以采样每轮把当前这条的 seconds 刷新成已持续时长。
+     */
+    function touchDistraction(id, seconds) {
+        const ev = data.distractions.find((x) => x.id === id);
+        if (!ev) return null;
+        const v = Math.max(0, Math.round(seconds || 0));
+        if (v === ev.seconds) return ev;
+        ev.seconds = v;
+        save();
+        return ev;
+    }
+
+    /**
+     * 把一条分心记录升到「重度」。
+     * 为什么单独一个函数：升级要能触发一次界面回调（说话 + 强通知），
+     * 而 touchDistraction 每 5 秒都可能调一次，不能让它每次都喊。
+     */
+    function escalateDistraction(id, seconds) {
+        const ev = data.distractions.find((x) => x.id === id);
+        if (!ev) return null;
+        let changed = false;
+        if (ev.level !== 'heavy') { ev.level = 'heavy'; changed = true; }
+        const v = Math.max(0, Math.round(seconds || 0));
+        if (v !== ev.seconds) { ev.seconds = v; changed = true; }
+        if (changed) save();
+        return ev;
+    }
+
+    /**
+     * 给一条分心记录补原因。
+     *
+     * 为什么要有：中断（整场停下）一直能让用户选原因，单次走神没有——
+     * 于是「中断归因」有一堆理由，「分心去向」只有地点没有理由，
+     * 用户只知道「我去了 B 站 12 次」，不知道「这 12 次是累了还是被勾走的」。
+     *
+     * 不强制、可改、可不填：逼着填表，下一次他就不记了。
+     * 只认白名单里的值，避免界面改字以后旧数据里出现两种写法
+     */
+    const DISTRACT_WHY = ['想歇一下', '被勾走了', '查资料查偏了', '被人叫走', '说不清'];
+
+    function setDistractionWhy(id, why) {
+        const ev = data.distractions.find((x) => x.id === id);
+        if (!ev) return null;
+        const v = DISTRACT_WHY.indexOf(why) >= 0 ? why : '';
+        if (v === (ev.why || '')) return ev;
+
+        // 事件发生的那天之后再补，day 不变。归因看的是「这件事属于哪天」，
+        // 不是「哪天标的」
+        ev.why = v;
+        if (v) ev.whyAt = new Date().toISOString();
+        else delete ev.whyAt;
+        save();
+        return ev;
+    }
+
+    /**
+     * 按原因汇总。只统计 counted 的（真的走神），中性记录没有归因的意义。
+     * 返回 tagged/total 两组数：分母是「有几次走神」，分子是「标了几次」，
+     * 界面要能说出「还有几条没标」，不然汇总看着像全部
+     *
+     * days 传 0 表示全部；day 传日期串表示只看那一天（两个可以叠加，
+     * 「今天」用 day 而不是 days=1——滚动 24 小时会把昨天晚上的算进来）
+     */
+    function distractionReasons(days = 0, day = '') {
+        const from = days > 0 ? Date.now() - days * 86400000 : 0;
+        const cnt = new Map();
+        let total = 0;
+        let tagged = 0;
+        data.distractions.forEach((d) => {
+            if (d.counted === false) return;
+            if (day && d.day !== day) return;
+            if (from && !(Date.parse(d.at) >= from)) return;
+            total += 1;
+            if (!d.why) return;
+            tagged += 1;
+            cnt.set(d.why, (cnt.get(d.why) || 0) + 1);
+        });
+        return {
+            items: [...cnt.entries()]
+                .sort((a, b) => b[1] - a[1])
+                .map(([why, count]) => ({ why, count })),
+            tagged,
+            total,
+        };
+    }
+
+    // -----------------------------------------------------------------------
+    // 分心去向统计：按分类汇总今天/最近 N 天，给"你的分心 62% 去了短视频"用
+    // -----------------------------------------------------------------------
+    function distractionBreakdown(days = 7) {
+        const from = Date.now() - days * 86400000;
+        const out = {};
+        let total = 0;
+        data.distractions.forEach((d) => {
+            // counted === false 的是「学习软件」「离开电脑前」这类中性记录，
+            // 不该出现在「分心去向」里。旧数据没这个字段，按分心处理
+            if (d.counted === false) return;
+            const t = Date.parse(d.at);
+            if (!(t >= from)) return;
+            const key = d.category || 'unknown';
+            out[key] = (out[key] || 0) + 1;
+            total += 1;
+        });
+        return { total, byCategory: out };
+    }
+
+    // 最常去的几个地方：有扩展报的域名就用域名，没有就退回进程名。
+    //
+    // 这里**不能按 detail 聚合**。detail 是给人看的整句（「切到 B站 42 秒」），
+    // 里面带着秒数，每次都不一样——按它分组等于每次都算一条新的，
+    // 所谓 Top 3 会退化成「最近三条」，而且每条都是 1 次。
+    function topPlaces(days = 7, limit = 3) {
+        const from = Date.now() - days * 86400000;
+        const map = new Map();
+        data.distractions.forEach((d) => {
+            if (d.counted === false) return;   // 中性记录（学习软件、离开电脑）不进这一栏
+            const t = Date.parse(d.at);
+            if (!(t >= from)) return;
+
+            const site = String(d.site || '').trim();
+            const app = String(d.app || '').trim();
+            const key = site || app;
+            if (!key) return;
+
+            const cur = map.get(key) || { key, site, app, count: 0, seconds: 0, category: d.category || '' };
+            cur.count += 1;
+            cur.seconds += d.seconds || 0;
+            if (!cur.category && d.category) cur.category = d.category;
+            map.set(key, cur);
+        });
+        // 次数相同的按停留时长排，再相同按名字，保证每次渲染顺序稳定
+        return Array.from(map.values())
+            .sort((a, b) => b.count - a.count || b.seconds - a.seconds || a.key.localeCompare(b.key))
+            .slice(0, limit);
+    }
+
+    // -----------------------------------------------------------------------
+    // 任务（树形）
+    // -----------------------------------------------------------------------
+    function addTask({ title, parentId = null, estMin = 25, subject = 'general' } = {}) {
+        const t = {
+            id: uid(),
+            title: String(title || '').trim() || '未命名任务',
+            parentId,
+            estMin: Number(estMin) || 25,
+            subject,
+            status: 'todo',            // todo | doing | done
+            createdAt: new Date().toISOString(),
+            doneAt: null,
+        };
+        data.tasks.push(t);
+        save();
+        return t;
+    }
+
+    function updateTask(id, patch) {
+        const t = data.tasks.find((x) => x.id === id);
+        if (!t) return null;
+        Object.assign(t, patch);
+        if (patch.status === 'done' && !t.doneAt) t.doneAt = new Date().toISOString();
+        if (patch.status && patch.status !== 'done') t.doneAt = null;
+        save();
+        return t;
+    }
+
+    function removeTask(id) {
+        // 连子任务一起删，避免留下孤儿节点
+        const stack = [id];
+        const kill = new Set();
+        while (stack.length) {
+            const cur = stack.pop();
+            kill.add(cur);
+            data.tasks.filter((t) => t.parentId === cur).forEach((c) => stack.push(c.id));
+        }
+        data.tasks = data.tasks.filter((t) => !kill.has(t.id));
+        // 复习排期跟着任务走。原来只删任务不清复习，队列里会积一堆
+        // 「已删除任务」，点「已复习」还会继续往后排——看得见、消不掉的垃圾。
+        data.reviews = data.reviews.filter((r) => !kill.has(r.taskId));
+        save();
+    }
+
+    // -----------------------------------------------------------------------
+    // 今日三件事
+    //
+    // 只保存任务 id，任务本体仍然在 tasks 里。任务被删掉之后，
+    // planIds() 会把它过滤掉——比在 removeTask 里再补一段级联清理干净。
+    // 跨天不写盘，读取时比对日期返回空数组，第二天自然就是空的。
+    // -----------------------------------------------------------------------
+    function planIds() {
+        const p = data.todayPlan || {};
+        if (p.day !== todayKey()) return [];
+        return (p.ids || []).filter((id) => data.tasks.some((t) => t.id === id));
+    }
+
+    function planTasks() {
+        return planIds()
+            .map((id) => data.tasks.find((t) => t.id === id))
+            .filter(Boolean);
+    }
+
+    function addToPlan(taskId) {
+        const ids = planIds();
+        if (ids.includes(taskId)) return { ok: true, already: true, ids };
+        if (ids.length >= 3) return { ok: false, reason: 'full', ids };
+        data.todayPlan = { day: todayKey(), ids: ids.concat(taskId) };
+        save();
+        return { ok: true, ids: data.todayPlan.ids };
+    }
+
+    function removeFromPlan(taskId) {
+        data.todayPlan = { day: todayKey(), ids: planIds().filter((x) => x !== taskId) };
+        save();
+        return data.todayPlan.ids;
+    }
+
+    function togglePlan(taskId) {
+        return planIds().includes(taskId) ? removeFromPlan(taskId) : addToPlan(taskId);
+    }
+
+    function taskTree() {
+        const byParent = new Map();
+        data.tasks.forEach((t) => {
+            const k = t.parentId || '__root__';
+            if (!byParent.has(k)) byParent.set(k, []);
+            byParent.get(k).push(t);
+        });
+        const build = (pid, depth) => (byParent.get(pid) || [])
+            .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''))
+            .map((t) => ({ ...t, depth, children: build(t.id, depth + 1) }));
+        return build('__root__', 0);
+    }
+
+    // -----------------------------------------------------------------------
+    // 统计（全部实时算，不落盘）
+    // -----------------------------------------------------------------------
+    function sessionsOfDay(day) {
+        return data.sessions.filter((s) => s.day === day && !s.aborted);
+    }
+
+    function statsOfDay(day) {
+        const list = sessionsOfDay(day);
+        const minutes = list.reduce((a, s) => a + s.minutes, 0);
+        const distractions = list.reduce((a, s) => a + (s.distractions || 0), 0);
+        // 原来这里有个 quality（专注度评分），扣分系数是 45 秒/次，那个数字
+        // 没有任何研究依据——"被打断后 23 分钟才能恢复"测的是深度工作被打断，
+        // 不是切 3 秒标签页。硬套会让一次误触扣光整场。
+        //
+        // 现在只给不含权重的原始指标：每专注 1 小时发生多少次分心。
+        // 这个数字可以被 CSV 逐条核对，也可以两周后自己回归出权重。
+        const distractPerHour = minutes > 0
+            ? Math.round((distractions / (minutes / 60)) * 10) / 10
+            : 0;
+        return {
+            minutes,
+            count: list.length,
+            distractions,
+            distractPerHour,
+        };
+    }
+
+    function statsRange(days) {
+        const out = [];
+        const now = new Date();
+        for (let i = days - 1; i >= 0; i--) {
+            const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+            const k = dayKey(d);
+            out.push({ day: k, label: `${d.getMonth() + 1}/${d.getDate()}`, ...statsOfDay(k) });
+        }
+        return out;
+    }
+
+    // 原来这里还有一个 topDistractions()，按 detail 整句分组。
+    // 已删：detail 带秒数，分组必然失效（详见 topPlaces 上方注释）。
+
+    // 峰值时段：按小时聚合真实会话分钟数
+    function peakHours() {
+        const buckets = new Array(24).fill(0);
+        data.sessions.forEach((s) => {
+            if (!s.startedAt || s.aborted) return;
+            const h = new Date(s.startedAt).getHours();
+            buckets[h] += s.minutes || 0;
+        });
+        return buckets;
+    }
+
+    // -----------------------------------------------------------------------
+    // 最佳专注时段：不只是"哪个小时坐得久"，还要看"哪个小时坐得住"
+    //
+    // peakHours() 只累计分钟数，会被"下午磨了两小时"这种数据骗过去。
+    // 这里加上中断率：靠缩短时长来换总分钟数的时段，评分会被压下去。
+    // 评分 = 累计分钟 × (1 − 中断率 × 0.5)。中断率只扣一半权重，
+    // 因为"开始得多"本身也是好事，不该被一刀切否掉。
+    // -----------------------------------------------------------------------
+    function focusHourStats() {
+        const buckets = Array.from({ length: 24 }, () => ({ min: 0, count: 0, aborted: 0 }));
+        data.sessions.forEach((s) => {
+            if (!s.startedAt) return;
+            const h = new Date(s.startedAt).getHours();
+            buckets[h].count += 1;
+            buckets[h].min += s.minutes || 0;
+            if (s.aborted) buckets[h].aborted += 1;
+        });
+        return buckets;
+    }
+
+    function bestFocusHours(limit = 3) {
+        const buckets = focusHourStats();
+        const rows = [];
+        buckets.forEach((v, h) => {
+            if (!v.count || !v.min) return;
+            const abortRate = v.count ? v.aborted / v.count : 0;
+            rows.push({
+                hour: h,
+                min: v.min,
+                count: v.count,
+                abortRate,
+                score: v.min * (1 - abortRate * 0.5),
+            });
+        });
+        rows.sort((a, b) => b.score - a.score);
+        return rows.slice(0, limit);
+    }
+
+    // 学科分布（第 117 项）
+    function subjectBreakdown() {
+        const map = new Map();
+        data.sessions.forEach((s) => {
+            const t = s.taskId && data.tasks.find((x) => x.id === s.taskId);
+            const key = (t && t.subject) || 'general';
+            map.set(key, (map.get(key) || 0) + (s.minutes || 0));
+        });
+        return [...map.entries()].map(([name, value]) => ({ name, value }));
+    }
+
+    // 碎片时间：单次不足 10 分钟的会话合计（第 131 项）
+    function fragmentStats() {
+        const short = data.sessions.filter((s) => s.minutes > 0 && s.minutes < 10 && !s.aborted);
+        return {
+            count: short.length,
+            minutes: short.reduce((a, s) => a + s.minutes, 0),
+        };
+    }
+
+    // -----------------------------------------------------------------------
+    // 周报
+    //
+    // 关键在"同期对比"：本周只过了三天，拿它跟上周整周比，永远显示退步，
+    // 这种数字除了打击人没有任何信息量。所以上周只取到"上周的此刻"。
+    // -----------------------------------------------------------------------
+    function weekReport() {
+        const now = new Date();
+        const dow = (now.getDay() + 6) % 7;          // 0 = 周一
+        const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dow, 0, 0, 0, 0);
+        const startCur = monday.getTime();
+        const sinceMonday = Date.now() - startCur;
+        const startPrev = startCur - 7 * 86400000;
+
+        const collect = (from, to) => {
+            const list = data.sessions.filter((s) => {
+                const t = new Date(s.startedAt || 0).getTime();
+                return t >= from && t < to;
+            });
+            const done = list.filter((s) => !s.aborted);
+            const minutes = list.reduce((a, s) => a + (s.minutes || 0), 0);
+            const aborted = list.length - done.length;
+            // 分小时累计，用来看"这周哪个时段最坐得住"
+            const byHour = new Map();
+            done.forEach((s) => {
+                const h = new Date(s.startedAt).getHours();
+                byHour.set(h, (byHour.get(h) || 0) + (s.minutes || 0));
+            });
+            let best = null;
+            byHour.forEach((min, h) => {
+                if (!best || min > best.min) best = { hour: h, min };
+            });
+            return {
+                minutes,
+                // 有记录的天数。"这周 4 天" 比 "这周 7 场" 更接近人的说法：
+                // 一天坐三场和三天各坐一场，感受完全不同
+                days: new Set(list.map((s) => s.day)).size,
+                count: list.length,
+                doneCount: done.length,
+                aborted,
+                abortRate: list.length ? aborted / list.length : 0,
+                avgMin: done.length ? Math.round(done.reduce((a, s) => a + (s.minutes || 0), 0) / done.length) : 0,
+                longest: list.reduce((m, s) => Math.max(m, s.minutes || 0), 0),
+                bestHour: best,
+            };
+        };
+
+        const cur = collect(startCur, Date.now());
+        const prev = collect(startPrev, startPrev + sinceMonday);
+
+        // 对比口径：上周没有数据时不写百分比，避免"增长 300%"这种噪音
+        let deltaPct = null;
+        if (prev.minutes > 0) {
+            deltaPct = Math.round(((cur.minutes - prev.minutes) / prev.minutes) * 100);
+        }
+        return {
+            cur,
+            prev,
+            deltaPct,
+            isNew: prev.minutes === 0 && cur.minutes === 0,
+            // 本周已过天数（含今天），用来判断样本够不够
+            daysPassed: dow + 1,
+        };
+    }
+
+    // -----------------------------------------------------------------------
+    // 成长页「今日一句」下面那块本周数据
+    //
+    // 为什么拿数据接在语录下面，而不是再找更多句子：
+    // 同一张卡左边是等级、连续、成就，全在回答「我练得怎么样」；
+    // 语录在回答「你该立志」。两句并排放在一起，卡片自己跟自己不搭。
+    // 语录留作题记（117 条，四个月不重），数据块接下面，这张卡才自洽。
+    //
+    // 返回结构化字段而不是拼好的句子：界面要把两个数字做成大字，
+    // 拼成字符串再拆开就等于把排版逻辑埋进数据层
+    // -----------------------------------------------------------------------
+    function weekLine() {
+        const w = weekReport();
+        const c = w.cur;
+
+        // 空态写「—」不写 0：一周零分钟不是"成绩是零"，是"还没开始"，
+        // 摆两个 0 在那儿只会让人不想再打开
+        if (c.minutes === 0) {
+            return { days: '—', dur: '—', sub: '坐下来 25 分钟，这里就有话说', tone: 'idle' };
+        }
+
+        const h = Math.floor(c.minutes / 60);
+        const m = c.minutes % 60;
+        const dur = h ? `${h} 小时${m ? ' ' + m + ' 分' : ''}` : `${m} 分钟`;
+        const days = c.days || 0;
+
+        let sub;
+        if (w.deltaPct === null) {
+            // 上周同期一条记录都没有，百分比会变成「增长 300%」这种噪音
+            sub = c.bestHour
+                ? `你 ${c.bestHour.hour}–${c.bestHour.hour + 1} 点最坐得住`
+                : `最长一场 ${c.longest} 分钟`;
+        } else if (w.deltaPct === 0) {
+            sub = '和上周同期持平';
+        } else if (w.deltaPct > 0) {
+            sub = `比上周同期多 ${w.deltaPct}%`;
+        } else {
+            sub = `比上周同期少 ${Math.abs(w.deltaPct)}%`;
+        }
+
+        // 一天没缺的时候说这句。它比再报一遍百分比有分量，
+        // 所以放在最后覆盖前面算出来的 sub
+        if (days >= w.daysPassed && w.daysPassed >= 3) {
+            sub = '一天都没落下';
+        }
+
+        return { days, dur, sub, tone: 'ok' };
+    }
+
+    // -----------------------------------------------------------------------
+    // 课表
+    //
+    // 节次表默认按国内大学最常见的作息，用户可以在设置里整表替换
+    //（很多学校上午 8:00 上课、下午 14:00，但也有 8:30 / 13:30 的）。
+    // 周次只做三件事：区间、单周、双周——这三样覆盖了绝大多数教务系统导出。
+    // -----------------------------------------------------------------------
+    // 节次作息。2026-11-22 换成武大真实作息（13 节）。
+    //
+    // 原来那张是 11 节、8:55 起第二节的通用表，拿武大的课一比就全错位：
+    // 武大 8:50 上第二节，应用以为还在第一节（8:45 已经下课）；
+    // 10:40 是第四节，应用以为第三节还没结束。于是「现在正在上哪门课」
+    // 这个功能在真实课表上是错的——不是显示不准，是整块判断失效。
+    //
+    // 每节 45 分钟，课间 5 分钟；第 2→3 节、第 10→11 节各留 15 分钟大课间，
+    // 第 8→9 节留 10 分钟。晚上 11-13 节是武大特有的四节连排。
+    const DEFAULT_SLOTS = [
+        { no: 1, start: '08:00', end: '08:45' },
+        { no: 2, start: '08:50', end: '09:35' },
+        { no: 3, start: '09:50', end: '10:35' },
+        { no: 4, start: '10:40', end: '11:25' },
+        { no: 5, start: '11:30', end: '12:15' },
+        { no: 6, start: '14:05', end: '14:50' },
+        { no: 7, start: '14:55', end: '15:40' },
+        { no: 8, start: '15:45', end: '16:30' },
+        { no: 9, start: '16:40', end: '17:25' },
+        { no: 10, start: '17:30', end: '18:15' },
+        { no: 11, start: '18:30', end: '19:15' },
+        { no: 12, start: '19:20', end: '20:05' },
+        { no: 13, start: '20:10', end: '20:55' },
+    ];
+
+    const toMin = (hm) => {
+        const m = /^(\d{1,2}):(\d{2})$/.exec(String(hm || '').trim());
+        return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+    };
+
+    function ttSlots() {
+        const t = data.timetable || {};
+        return (t.slots && t.slots.length) ? t.slots : DEFAULT_SLOTS;
+    }
+
+    function ttCourses() {
+        return (data.timetable && data.timetable.courses) || [];
+    }
+
+    /** 第几教学周。没设学期开始日期就返回 null，表示不做周次过滤 */
+    function currentWeekNo() {
+        const start = data.timetable && data.timetable.termStart;
+        if (!start) return null;
+        const t0 = new Date(String(start) + 'T00:00:00').getTime();
+        if (!Number.isFinite(t0)) return null;
+        const diff = Date.now() - t0;
+        if (diff < 0) return 0;
+        return Math.floor(diff / (7 * 86400000)) + 1;
+    }
+
+    /**
+     * 周次匹配。支持：
+     *   "1-16"        连续
+     *   "1-8,10-16"   中间断一周（国庆、考试周）
+     *   "1-16单"      单周       "1-16双"  双周
+     *   "1-8,10-16单" 前段每周、后段只上单周   ← 2026-11-22 新增，原来做不到
+     *   "3,5,7"       只在某几周
+     *   "每周" / "全周" / 留空
+     *
+     * 2026-11-22 重写。原来「单」「双」是整串的全局标记：
+     * 写 `1-8,10-16单`，1-8 那一段也被当成单周算，第 2、4、6、8 周的课直接消失。
+     * 教务系统里「前八周每周、后面改单周」这种排法很常见，
+     * 一门心思用全局标记去套，等于把那门课后半学期的课全藏了。
+     * 现在按逗号切段，每段自己带单双标记，命中哪段算哪段。
+     */
+    function weekInRange(spec, wk) {
+        const s = String(spec == null ? '' : spec).trim();
+        if (!s || s === '每周' || s === '全周' || s === 'all') return true;
+        if (wk == null) return true;
+
+        const W = Number(wk);
+        if (!Number.isFinite(W)) return true;
+
+        // 逗号 / 顿号 / 分号 / 空格都当分隔符。教务导出常见 "1-8, 10-16周"
+        const segs = s.split(/[,，、;；\s]+/).filter(Boolean);
+        if (!segs.length) return true;
+
+        for (let i = 0; i < segs.length; i++) {
+            const seg = segs[i];
+            const odd = /单/.test(seg);
+            const even = /双/.test(seg);
+
+            const m = /(\d+)\s*[-~—－至到]\s*(\d+)/.exec(seg);
+            let hit;
+            if (m) {
+                const a = Number(m[1]);
+                const b = Number(m[2]);
+                hit = W >= Math.min(a, b) && W <= Math.max(a, b);
+            } else {
+                const one = /(\d+)/.exec(seg);
+                if (!one) continue;
+                hit = Number(one[1]) === W;
+            }
+            if (!hit) continue;
+            if (odd && W % 2 === 0) continue;
+            if (even && W % 2 === 1) continue;
+            return true;
+        }
+        return false;
+    }
+
+    /** 某一刻正在上的课。传 null 表示现在。 */
+    function courseAt(when) {
+        const d = when || new Date();
+        const wd = ((d.getDay() + 6) % 7) + 1;      // 1=周一 … 7=周日
+        const hm = d.getHours() * 60 + d.getMinutes();
+        const wk = currentWeekNo();
+        const slots = ttSlots();
+
+        return ttCourses().find((c) => {
+            if (Number(c.weekday) !== wd) return false;
+            if (!weekInRange(c.weeks, wk)) return false;
+            const from = slots.find((s) => Number(s.no) === Number(c.from));
+            const to = slots.find((s) => Number(s.no) === Number(c.to)) || from;
+            if (!from || !to) return false;
+            const a = toMin(from.start);
+            const b = toMin(to.end);
+            if (a == null || b == null) return false;
+            return hm >= a && hm < b;
+        }) || null;
+    }
+
+    /** 今天还有哪些课（按开始时间排序），用来在侧边显示"今天有 4 节课" */
+    function todayCourses(when) {
+        const d = when || new Date();
+        const wd = ((d.getDay() + 6) % 7) + 1;
+        const wk = currentWeekNo();
+        const slots = ttSlots();
+        return ttCourses()
+            .filter((c) => Number(c.weekday) === wd && weekInRange(c.weeks, wk))
+            .map((c) => {
+                const from = slots.find((s) => Number(s.no) === Number(c.from));
+                return { ...c, start: from ? from.start : '' };
+            })
+            .sort((a, b) => (toMin(a.start) || 0) - (toMin(b.start) || 0));
+    }
+
+    function addCourse(input) {
+        const c = {
+            id: uid(),
+            name: String(input.name || '').slice(0, 40) || '未命名课程',
+            weekday: Math.min(7, Math.max(1, Number(input.weekday) || 1)),
+            from: Math.min(20, Math.max(1, Number(input.from) || 1)),
+            to: Math.min(20, Math.max(1, Number(input.to) || Number(input.from) || 1)),
+            place: String(input.place || '').slice(0, 40),
+            teacher: String(input.teacher || '').slice(0, 20),
+            weeks: String(input.weeks || '').slice(0, 40),
+        };
+        if (c.to < c.from) c.to = c.from;
+        if (!data.timetable) data.timetable = { slots: [], courses: [] };
+        data.timetable.courses.push(c);
+        save();
+        return c;
+    }
+
+    function removeCourse(id) {
+        if (!data.timetable) return;
+        data.timetable.courses = data.timetable.courses.filter((c) => c.id !== id);
+        save();
+    }
+
+    /** 导入整张课表：覆盖而不是追加，否则同一份文件导两次就全重了 */
+    function replaceCourses(list) {
+        if (!data.timetable) data.timetable = { slots: [], courses: [] };
+        data.timetable.courses = (list || []).map((input) => ({
+            id: uid(),
+            name: String(input.name || '未命名课程').slice(0, 40),
+            weekday: Math.min(7, Math.max(1, Number(input.weekday) || 1)),
+            from: Math.min(20, Math.max(1, Number(input.from) || 1)),
+            to: Math.min(20, Math.max(1, Number(input.to) || Number(input.from) || 1)),
+            place: String(input.place || '').slice(0, 40),
+            teacher: String(input.teacher || '').slice(0, 20),
+            weeks: String(input.weeks || '').slice(0, 40),
+        }));
+        data.timetable.courses.forEach((c) => { if (c.to < c.from) c.to = c.from; });
+        save();
+        return data.timetable.courses.length;
+    }
+
+    function setTermStart(dateStr) {
+        if (!data.timetable) data.timetable = { slots: [], courses: [] };
+        data.timetable.termStart = String(dateStr || '');
+        save();
+    }
+
+    // -----------------------------------------------------------------------
+    // 打卡与等级（第 142、144 项）
+    // -----------------------------------------------------------------------
+    function bumpStreak() {
+        const today = todayKey();
+        if (data.streak.lastDay === today) return;
+
+        const y = new Date();
+        y.setDate(y.getDate() - 1);
+        const yesterday = dayKey(y);
+
+        // 断签：昨天没打卡，连续天数归零（第 142 项的核心）
+        data.streak.days = data.streak.lastDay === yesterday ? data.streak.days + 1 : 1;
+        data.streak.lastDay = today;
+
+        // 每连续 7 天补发一张补签卡。不给补充渠道的话，初始那张用完就永远没有了，
+        // 界面上的「补签」会变成一块死掉的石头
+        if (data.streak.days > 0 && data.streak.days % 7 === 0) {
+            data.streak.cards = (data.streak.cards || 0) + 1;
+        }
+        checkBadges();
+    }
+
+    /** 两个日期键之间相差几天（b − a），只按日历算，不管时分秒 */
+    function dayDiff(a, b) {
+        const pa = new Date(String(a) + 'T00:00:00');
+        const pb = new Date(String(b) + 'T00:00:00');
+        const n = Math.round((pb - pa) / 86400000);
+        return Number.isFinite(n) ? n : 0;
+    }
+
+    /**
+     * 补签卡当前能不能用，以及为什么不能。
+     *
+     * 一张卡只补一天——这句是全部规则的地基。原来没写死这条，导致
+     * 断签三天的人点一下，连续天数从 5 直接跳 6：中间那两天根本没记录，
+     * 数字是凭空接上去的。补签能把「漏了一天」修好，修不了「空了一周」。
+     *
+     * 所以只有一种情况可补：lastDay 正好是前天，空窗恰好一天。
+     */
+    function streakCardState() {
+        const cards = data.streak.cards || 0;
+        const last = data.streak.lastDay || null;
+        const today = todayKey();
+
+        const y = new Date(); y.setDate(y.getDate() - 1);
+        const d2 = new Date(); d2.setDate(d2.getDate() - 2);
+        const yesterday = dayKey(y);
+        const before = dayKey(d2);
+
+        if (cards <= 0) return { cards, canUse: false, why: 'no-card', missed: 0, lastDay: last };
+        if (!last) return { cards, canUse: false, why: 'no-record', missed: 0, lastDay: last };
+        if (last === today) return { cards, canUse: false, why: 'today-done', missed: 0, lastDay: last };
+        if (last === yesterday) return { cards, canUse: false, why: 'no-gap', missed: 0, lastDay: last };
+        if (last === before) return { cards, canUse: true, why: '', missed: 1, lastDay: last };
+
+        // 空窗 ≥ 2 天：一张卡补不回来，得先重新开始
+        return {
+            cards, canUse: false, why: 'gap-too-long',
+            missed: Math.max(2, dayDiff(last, today) - 1), lastDay: last,
+        };
+    }
+
+    /**
+     * 用一张补签卡把断掉的连续接回来。
+     *
+     *   - 今天已经打过卡 → 不用补，返回 today-done
+     *   - 昨天本来就打过 → 没断，返回 no-gap，不浪费卡
+     *   - 只空了一天（前天打过） → 扣一张、把昨天标成已打卡、再按今天打一次卡，
+     *     连续天数当场 +1，用户能立刻看见效果
+     *   - 空了两天以上 → 返回 gap-too-long，一张卡补不上，不扣卡
+     */
+    function useStreakCard() {
+        const st = streakCardState();
+        if (!st.canUse) {
+            return { ok: false, reason: st.why, missed: st.missed, cards: st.cards };
+        }
+
+        data.streak.cards -= 1;
+        const d = new Date();
+        d.setDate(d.getDate() - 1);
+        data.streak.lastDay = dayKey(d);
+        bumpStreak();       // 昨天补上了，今天这一格也顺手点亮
+        save();
+        return { ok: true, cards: data.streak.cards, days: data.streak.days };
+    }
+
+    // 成就目录。名字、条件、进度全在这一处，UI 只负责画。
+    //
+    // 原来名字表在 main.js 里又抄了一份，两边不同步就只能靠人肉记着——
+    // 加一个徽章要改两个地方，漏一个就是不显示。
+    //
+    // have / want 是给界面算进度的：未解锁时显示「7 / 10」，比一个 ??? 有用。
+    // unit 只在单位不是「次」时写，省得每一行都拖一个「次」。
+    function badgeCatalog() {
+        const done = data.sessions.filter((s) => !s.aborted && s.minutes > 0);
+        const total = data.sessions.reduce((a, s) => a + (s.aborted ? 0 : s.minutes), 0);
+        const days = data.streak.days || 0;
+        const hourOf = (s) => (s.startedAt ? new Date(s.startedAt).getHours() : -1);
+        const longest = done.reduce((a, s) => Math.max(a, s.minutes || 0), 0);
+        const clean = done.filter((s) => s.minutes >= 45 && !(s.distractions > 0)).length;
+
+        return [
+            { id: 'first', name: '初入门径', desc: '完成第一次专注', have: done.length, want: 1 },
+            { id: 'ten', name: '十次入定', desc: '累计完成 10 次专注', have: done.length, want: 10 },
+            { id: 'fifty', name: '五十次入定', desc: '累计完成 50 次专注', have: done.length, want: 50 },
+            { id: 'streak3', name: '三日不辍', desc: '连续打卡 3 天', have: days, want: 3, unit: '天' },
+            { id: 'streak7', name: '七日精进', desc: '连续打卡 7 天', have: days, want: 7, unit: '天' },
+            { id: 'streak21', name: '廿一日成习', desc: '连续打卡 21 天', have: days, want: 21, unit: '天' },
+            { id: 'total10h', name: '十时之功', desc: '累计专注满 10 小时', have: total, want: 600, unit: '分钟' },
+            { id: 'total100h', name: '百时之基', desc: '累计专注满 100 小时', have: total, want: 6000, unit: '分钟' },
+            { id: 'clean45', name: '心无旁骛', desc: '45 分钟以上、中途零分心', have: clean, want: 1 },
+            { id: 'deep90', name: '长坐一场', desc: '单场专注满 90 分钟', have: longest, want: 90, unit: '分钟' },
+            // id 沿用旧的 early：改 id 等于把老用户已经拿到的「晨钟」牌子抹掉
+            // （旧数据里存的是 early，catalog 里找不到就不显示）
+            { id: 'early', name: '晨钟', desc: '早上 5–8 点开始过一场', have: done.filter((s) => hourOf(s) >= 5 && hourOf(s) < 8).length, want: 1 },
+            { id: 'night', name: '夜读', desc: '晚上 10 点后开始过一场', have: done.filter((s) => hourOf(s) >= 22).length, want: 1 },
+        ];
+    }
+
+    function checkBadges() {
+        // 只数"真正完成"的场次。原来数的是 sessions.length，里面混着被强杀的
+        // 僵尸记录（0 分钟、aborted），开过一次就算一次，徽章就成了白送
+        badgeCatalog().forEach((b) => {
+            if (b.have >= b.want && !data.badges.includes(b.id)) data.badges.push(b.id);
+        });
+    }
+
+    // 等级：按累计真实分钟数分档
+    function level() {
+        const total = data.sessions.reduce((a, s) => a + (s.aborted ? 0 : s.minutes), 0);
+        const tiers = [
+            { name: '初学', min: 0 },
+            { name: '入门', min: 300 },
+            { name: '精进', min: 1200 },
+            { name: '沉潜', min: 3000 },
+            { name: '通明', min: 6000 },
+        ];
+        let cur = tiers[0];
+        let next = null;
+        tiers.forEach((t, i) => {
+            if (total >= t.min) { cur = t; next = tiers[i + 1] || null; }
+        });
+        return {
+            total,
+            name: cur.name,
+            nextName: next ? next.name : null,
+            toNext: next ? next.min - total : 0,
+        };
+    }
+
+    // -----------------------------------------------------------------------
+    // 导出
+    // -----------------------------------------------------------------------
+    function exportCSV() {
+        // 第 20 轮加「中断原因」：数据看板那张「中断归因」图在导出的表里核对不了，
+        // 和「每一行都能对上」这句话矛盾。加在最后一列，前七列的位置不动
+        const rows = [['日期', '开始时间', '任务', '计划分钟', '实际分钟', '分心次数', '是否中断', '中断原因']];
+        data.sessions.forEach((s) => {
+            rows.push([
+                s.day,
+                fmtClock(s.startedAt),
+                s.task,
+                s.plannedMin,
+                s.minutes,
+                s.distractions || 0,
+                // 崩溃回收的记录也标着 aborted，但它不是用户主动中断的。
+                // 混成同一个「是」，用户会在 CSV 里看到一串「中断、0 分钟」，
+                // 却想不起来自己哪次中断过——那看起来就像导出坏了
+                s.aborted ? (s.recovered ? '异常退出' : '是') : '否',
+                // 空 = 用户没选原因（或根本没中断），相邻那列已经说明是哪种情况
+                s.reason || '',
+            ]);
+        });
+        // \uFEFF 不能删，删了 Excel 打开中文全是乱码。
+        // 行尾必须是 \r\n：只给 \n 时 Excel 和不少表格工具会把整份文件读成一行
+        return '\uFEFF' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
+    }
+
+    // 24 小时制的 HH:MM:SS。
+    //
+    // 原来是 toLocaleTimeString('zh-CN')：这台机器上吐「09:05:03」没问题，
+    // 但系统区域设成英文时它会吐「9:05:03 AM」，那一列就变成文本，
+    // Excel 里既排不了序也算不了时长。手写三位补零，不受区域设置影响
+    function fmtClock(iso) {
+        if (!iso) return '';
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return '';
+        const p = (n) => String(n).padStart(2, '0');
+        return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+    }
+
+    function csvCell(v) {
+        // 格内换行在 CSV 规范里合法（用引号裹住即可），但一条记录会因此在
+        // 文本编辑器里断成两行、在按行读的脚本里错位。任务名是用户随手输的，
+        // 里面常有换行，压成空格：信息不丢，结构不坏
+        const s = String(v == null ? '' : v).replace(/\r\n|\r|\n/g, ' ');
+        return /[",]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    }
+
+    function clearAll() {
+        data = blank();
+        save();
+    }
+
+    // 「清空数据」按钮真正该做的事：只清历史记录，任务和设置留着。
+    // 原来这里调的是 blank()，把任务树、设置、打卡一起抹了——而按钮的
+    // confirm 文案写的是「任务和设置会保留」，点完发现任务全没了，只能重录。
+    function clearRecords() {
+        data.sessions = [];
+        data.distractions = [];
+        data.commitments = [];
+        data.reviews = [];
+        data.notes = [];
+        // 打卡与徽章都是从 sessions 推出来的，记录清了它们就没有依据，一起归零
+        data.streak = blank().streak;
+        data.badges = [];
+        save();
+    }
+
+    function exportJSON() {
+        return JSON.stringify(data, null, 2);
+    }
+
+    // -----------------------------------------------------------------------
+    // 导入（缺口清单第 3、8 条）
+    //
+    // 为什么不做云同步：一台服务器 + 一个账号体系 + 隐私政策，成本远大于收益，
+    // 而"换电脑带走数据"这个需求，一个 JSON 文件就解决了。
+    //
+    // 两种模式：
+    //   replace —— 整份覆盖（换机器恢复备份）
+    //   merge   —— 按 id 去重合并（两台机器各自记了一段，合起来看）
+    // -----------------------------------------------------------------------
+    const ARRAY_FIELDS = ['sessions', 'tasks', 'distractions', 'commitments', 'reviews', 'notes'];
+
+    function importJSON(text, { merge = true } = {}) {
+        let parsed;
+        try {
+            // 记事本另存为 UTF-8 会在开头加 BOM（\uFEFF），JSON.parse 见到它直接报错。
+            // 用户只会看到"这不是一个合法的 JSON 文件"，而文件其实完全正常
+            parsed = JSON.parse(String(text).replace(/^\uFEFF/, ''));
+        } catch (e) {
+            throw new Error('PARSE: 这不是一个合法的 JSON 文件');
+        }
+        if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.sessions)) {
+            throw new Error('SHAPE: 文件里没有 sessions 数组，不像本应用导出的备份');
+        }
+
+        const before = data.sessions.length;
+        let added = 0;
+
+        if (merge) {
+            ARRAY_FIELDS.forEach((f) => {
+                if (!Array.isArray(parsed[f])) return;
+                const seen = new Set(data[f].map((x) => x && x.id).filter(Boolean));
+                parsed[f].forEach((item) => {
+                    if (!item || typeof item !== 'object') return;
+                    if (item.id && seen.has(item.id)) return;
+                    data[f].push(item);
+                    if (item.id) seen.add(item.id);
+                    if (f === 'sessions') added += 1;
+                });
+            });
+            // 设置不合并：两边的偏好可能冲突，谁导入的听谁的太随意，
+            // 保持本机设置不动，避免"导入一份备份把我主题改了"
+        } else {
+            const fresh = Object.assign(blank(), parsed);
+            ARRAY_FIELDS.forEach((f) => { if (!Array.isArray(fresh[f])) fresh[f] = []; });
+            fresh.settings = Object.assign(blank().settings, parsed.settings || {});
+            fresh.streak = Object.assign(blank().streak, parsed.streak || {});
+            data = fresh;
+            added = data.sessions.length;
+        }
+
+        // 外来记录可能不带 endedAt（在另一台机器上强退时留下的）。
+        // 这里只收拾"刚导进来的这批"，不碰本机正在进行的会话
+        const incoming = Array.isArray(parsed.sessions) ? parsed.sessions : [];
+        incoming.forEach((s) => {
+            if (s && !s.endedAt) {
+                s.endedAt = s.startedAt || new Date().toISOString();
+                s.minutes = 0;
+                s.aborted = true;
+                s.recovered = true;
+            }
+        });
+        save();
+
+        return {
+            added: merge ? added : data.sessions.length,
+            total: data.sessions.length,
+            before,
+        };
+    }
+
+    // -----------------------------------------------------------------------
+    global.Store = {
+        load, save, uid, dayKey, todayKey,
+        startSession, endSession, addDistraction, touchDistraction, escalateDistraction,
+        setDistractionWhy, distractionReasons, DISTRACT_WHY,
+        addTask, updateTask, removeTask, taskTree,
+        statsOfDay, statsRange, sessionsOfDay,
+        topPlaces, peakHours, subjectBreakdown, fragmentStats, weekReport, weekLine,
+        focusHourStats, bestFocusHours, distractionBreakdown,
+        bumpStreak, useStreakCard, streakCardState, dayDiff, level, badgeCatalog,
+        planIds, planTasks, addToPlan, removeFromPlan, togglePlan,
+        setSessionReason,
+        ttSlots, ttCourses, currentWeekNo, weekInRange, courseAt, todayCourses,
+        addCourse, removeCourse, replaceCourses, setTermStart,
+        exportCSV, exportJSON, clearAll, clearRecords,
+        importJSON, recoverZombies,
+        get data() { return data; },
+        get settings() { return data.settings; },
+    };
+})(window);

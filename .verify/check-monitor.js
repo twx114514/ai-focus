@@ -1,0 +1,504 @@
+// 专注判定模型 + 音频播放列表 的验收。
+//
+// 对应 2026-11-20 第一次实测反馈的四条：
+//   1. 纸质工作被记「离开电脑」
+//   2. 切办公界面 / 导音频被记分心
+//   3. 本地音频只能单曲循环
+//   4. 最小化后不生效
+//
+// 用法：env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron .verify/check-monitor.js
+const { app, BrowserWindow } = require('electron');
+const path = require('path');
+const fs = require('fs');
+
+const ROOT = path.join(__dirname, '..');
+const out = [];
+const log = (s) => { out.push(s); };
+let pass = 0;
+let fail = 0;
+const ok = (name, cond, extra) => {
+    if (cond) { pass += 1; log(`PASS  ${name}${extra ? '  ' + extra : ''}`); }
+    else { fail += 1; log(`FAIL  ${name}${extra ? '  ' + extra : ''}`); }
+};
+
+// 一个场景 = 一组「idle 秒数 + 前台程序 + 标题 + 配置」，跑一轮 tick，返回记录
+function sceneCode(p) {
+    return `(async function(){
+        const P = ${JSON.stringify(p)};
+        Store.data.distractions.length = 0;
+
+        Store.settings.lightDistractSec = P.light;
+        Store.settings.heavyDistractSec = P.heavy;
+
+        Monitor.stop();
+        // 把两个「事实来源」换成固定值：想让手不碰键鼠多久就多久，
+        // 想让前面是哪个程序就是哪个程序。不换的话每个场景要真起一次 PowerShell
+        Monitor._setDeps({
+            idle: function(){ return P.idle; },
+            sample: { app: P.app, title: P.title || '', at: Date.now() },
+            // P.web = 扩展心跳说「此刻浏览器里是哪个站」。不传就是没装扩展
+            web: P.web
+                ? function(){ return Object.assign({ at: Date.now() }, P.web); }
+                : function(){ return null; },
+        });
+        Monitor.setPaperMode(!!P.paper);
+        Monitor.start('sess-test', { onEvent: function(){}, manual: true });
+
+        if (P.suspend) Monitor.suspend(P.suspend);
+
+        await Monitor._tick();                       // 第一轮：建立「连续段」
+        await new Promise(function(r){ setTimeout(r, P.wait || 0); });
+        await Monitor._tick();                       // 第二轮：够阈值就记
+
+        const list = Store.data.distractions.map(function(d){
+            return { kind: d.kind, counted: d.counted !== false, seconds: d.seconds, detail: d.detail };
+        });
+        Monitor.stop();
+        return list;
+    })()`;
+}
+
+app.whenReady().then(async () => {
+    const tmp = path.join(__dirname, '.udata-monitor-' + Date.now());
+    fs.mkdirSync(tmp, { recursive: true });
+    app.setPath('userData', tmp);
+
+    const win = new BrowserWindow({
+        width: 1280, height: 900, show: false,
+        webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            preload: path.join(ROOT, 'preload.js'),
+            offscreen: true,
+            backgroundThrottling: false,
+        },
+    });
+    await win.loadFile(path.join(ROOT, 'index.html'));
+    await new Promise((r) => setTimeout(r, 5300));
+    const js = (code) => win.webContents.executeJavaScript(code);
+
+    // 判定器的两个事实入口必须可注入，否则这套场景没法跑
+    const hasDeps = await js(`typeof Monitor._setDeps === 'function'`);
+    ok('判定器提供可注入的事实入口（_setDeps）', hasDeps === true);
+
+    const run = async (p) => js(sceneCode(p));
+    const only = (list) => (list.length === 1 ? list[0] : null);
+
+    // -----------------------------------------------------------------
+    // 一、判定表
+    // -----------------------------------------------------------------
+    log('---- 一、人在电脑前：按前台定性 ----');
+
+    // 1. 自己在最前面
+    let r = await run({ idle: 3, app: 'ai-focus', title: '珞珈', light: 5, heavy: 5, wait: 5300 });
+    ok('前台是本应用 → 不记任何东西', r.length === 0, JSON.stringify(r));
+
+    // 2. 切到 Word 写笔记
+    r = await run({ idle: 3, app: 'winword', title: '第三章 电路分析.docx', light: 5, heavy: 5, wait: 5300 });
+    const word = only(r);
+    ok('切到 Word → 记一条 study', word && word.kind === 'study', JSON.stringify(word));
+    ok('study 不计入分心次数', word && word.counted === false, String(word && word.counted));
+    ok('study 文案是「在 Word 里」', word && /在 Word 里/.test(word.detail || ''), word && word.detail);
+
+    // 3. 切到 PDF 阅读器（用户第 1、2 条的核心场景）
+    r = await run({ idle: 3, app: 'sumatrapdf', title: '电磁场与电磁波.pdf', light: 5, heavy: 5, wait: 5300 });
+    ok('切到 PDF 阅读器 → study，不算分心',
+        r.length === 1 && r[0].kind === 'study' && r[0].counted === false, JSON.stringify(r));
+
+    // 4. 切到 VS Code
+    r = await run({ idle: 3, app: 'code', title: 'main.c - Visual Studio Code', light: 5, heavy: 5, wait: 5300 });
+    ok('切到 VS Code → study，不算分心',
+        r.length === 1 && r[0].kind === 'study' && r[0].counted === false, JSON.stringify(r));
+
+    // 5. 切到 B 站
+    r = await run({ idle: 3, app: 'chrome', title: '【合集】电路原理 - 哔哩哔哩', light: 5, heavy: 5, wait: 5300 });
+    const bili = only(r);
+    ok('切到 B 站 → 记一条 switch', bili && bili.kind === 'switch', JSON.stringify(bili));
+    ok('switch 计入分心次数', bili && bili.counted === true, String(bili && bili.counted));
+    ok('文案能读出「去了哪」', bili && /B站|chrome|Chrome/.test(bili.detail || ''), bili && bili.detail);
+
+    // 6. 没到阈值不记
+    r = await run({ idle: 3, app: 'chrome', title: '哔哩哔哩', light: 15, heavy: 60, wait: 200 });
+    ok('停留不够 15 秒 → 不记', r.length === 0, JSON.stringify(r));
+
+    // 7. 浏览器标题判不出用途：短时间不记
+    r = await run({ idle: 3, app: 'msedge', title: '新标签页', light: 15, heavy: 5, wait: 300 });
+    ok('浏览器用途不明、只停一会儿 → 不记', r.length === 0, JSON.stringify(r));
+
+    // 8. 浏览器用途不明：够久才记，且按重度
+    r = await run({ idle: 3, app: 'msedge', title: '新标签页', light: 5, heavy: 5, wait: 5300 });
+    ok('浏览器用途不明、够久 → 记一条，但不算分心',
+        r.length === 1 && r[0].kind === 'browser' && r[0].counted === false, JSON.stringify(r));
+    ok('文案标明「用途不明」', r[0] && /用途不明/.test(r[0].detail || ''), r[0] && r[0].detail);
+
+    // 9. 微信
+    r = await run({ idle: 3, app: 'wechat', title: '微信', light: 5, heavy: 5, wait: 5300 });
+    ok('切到微信 → switch 计数', r.length === 1 && r[0].counted === true, JSON.stringify(r));
+
+    log('---- 二、人离开电脑 ----');
+
+    // 10. 真的走了：长时间无操作，前台是桌面
+    r = await run({ idle: 300, app: 'explorer', title: '', light: 15, heavy: 60, wait: 200 });
+    const away = only(r);
+    ok('无操作 5 分钟 → 记一条 idle', away && away.kind === 'idle', JSON.stringify(away));
+    // 2026-11-21 用户拍板：纸面模式关着时，离开电脑算分心。
+    // 之前是中性记录，报告里"离开 20 分钟"不入账，等于自欺
+    ok('idle 计入分心次数（非纸面模式下）',
+        away && away.counted === true, String(away && away.counted));
+    ok('idle 文案是中性的「离开电脑前」', away && /离开电脑前/.test(away.detail || ''), away && away.detail);
+    ok('时长写进 detail（5 分钟）', away && /5 分钟/.test(away.detail || ''), away && away.detail);
+
+    // 10b. 离开 3 分钟：接水、上厕所、拿快递都在这之内，不该记。
+    // 阈值是 max(300, heavy*5)，heavy 默认 60 → 300 秒
+    r = await run({ idle: 200, app: 'ai-focus', title: '', light: 15, heavy: 60, wait: 200 });
+    ok('离开 3 分钟 → 不记（5 分钟起算）', r.length === 0, JSON.stringify(r));
+
+    // 10c. 用户把标准调宽到 120 秒重度，离开阈值跟着涨到 600 秒
+    r = await run({ idle: 400, app: 'ai-focus', title: '', light: 15, heavy: 120, wait: 200 });
+    ok('重度阈值调到 120 秒后，离开 6 分钟仍不记（阈值跟着放大到 10 分钟）',
+        r.length === 0, JSON.stringify(r));
+
+    // 10d. 离开 12 分钟：一次离开只记一条，不是按分钟累加
+    r = await run({ idle: 720, app: 'ai-focus', title: '', light: 15, heavy: 60, wait: 200 });
+    ok('离开 12 分钟 → 仍只有 1 条（次数记的是被打断几回）',
+        r.length === 1 && r[0].kind === 'idle', JSON.stringify(r));
+    ok('12 分钟如实写进 detail', r[0] && /12 分钟/.test(r[0].detail || ''), r[0] && r[0].detail);
+
+    // 11. 不动但前面在放视频 → 是「在看」，不是「离开」
+    r = await run({ idle: 300, app: 'chrome', title: '哔哩哔哩 视频', light: 5, heavy: 5, wait: 5300 });
+    const watching = only(r);
+    ok('看视频不动 → 记 switch，不是「离开电脑」',
+        watching && watching.kind === 'switch', JSON.stringify(watching));
+    ok('看视频不算「离开电脑前」',
+        watching && !/离开电脑/.test(watching.detail || ''), watching && watching.detail);
+
+    // 12. 前台采样为空（PowerShell 挂了）：只认「人走了」，不硬猜分心
+    r = await run({ idle: 300, app: '', title: '', light: 15, heavy: 60, wait: 200 });
+    ok('采不到前台 + 长时间无操作 → 记 idle',
+        r.length === 1 && r[0].kind === 'idle', JSON.stringify(r));
+
+    // 13. 采不到前台 + 人在电脑前：宁可什么都不记
+    r = await run({ idle: 3, app: '', title: '', light: 5, heavy: 5, wait: 5300 });
+    ok('采不到前台 + 有操作 → 不记（宁可漏报，不可错记）', r.length === 0, JSON.stringify(r));
+
+    log('---- 三、纸面模式 ----');
+
+    // 14. 纸面模式 + 切到 Word
+    r = await run({ idle: 3, app: 'winword', title: '笔记.docx', light: 5, heavy: 5, wait: 5300, paper: true });
+    ok('纸面模式下切 Word → 不记', r.length === 0, JSON.stringify(r));
+
+    // 15. 纸面模式 + 离开 5 分钟
+    r = await run({ idle: 300, app: 'ai-focus', title: '', light: 15, heavy: 60, wait: 200, paper: true });
+    ok('纸面模式下离开电脑 → 不记', r.length === 0, JSON.stringify(r));
+
+    // 16. 纸面模式 + 刷 B 站，仍然要记
+    r = await run({ idle: 3, app: 'chrome', title: '哔哩哔哩', light: 5, heavy: 5, wait: 5300, paper: true });
+    ok('纸面模式下刷 B 站 → 照记（开关不是免死金牌）',
+        r.length === 1 && r[0].counted === true, JSON.stringify(r));
+
+    log('---- 四、系统弹窗 / 最小化 ----');
+
+    // 17. 打开文件选择框：前台变成系统对话框，且在 suspend 窗口内
+    r = await run({ idle: 3, app: 'explorer', title: '打开', light: 5, heavy: 5, wait: 5300, suspend: 60000 });
+    ok('文件选择框打开期间 → 不记', r.length === 0, JSON.stringify(r));
+
+    // 18. 文件框进程被判成 other，即使没 suspend 也不记
+    r = await run({ idle: 3, app: 'explorer', title: '打开', light: 5, heavy: 5, wait: 5300 });
+    ok('资源管理器/对话框 → other，不记', r.length === 0, JSON.stringify(r));
+
+    // 19. 最小化后前台是另一个普通程序
+    r = await run({ idle: 3, app: 'snippingtool', title: '截图工具', light: 5, heavy: 5, wait: 5300 });
+    ok('最小化后前台是普通工具 → 不记', r.length === 0, JSON.stringify(r));
+
+    log('---- 五、段合并与时长刷新 ----');
+
+    // 20. 同一段内不重复入库，时长递增
+    const grow = await js(`(async function(){
+        Store.data.distractions.length = 0;
+        Store.settings.lightDistractSec = 5;
+        Store.settings.heavyDistractSec = 5;
+        Monitor.stop();
+        Monitor._setDeps({
+            idle: function(){ return 1; },
+            sample: { app: 'chrome', title: '哔哩哔哩', at: Date.now() },
+        });
+        Monitor.setPaperMode(false);
+        Monitor.start('sess-grow', { onEvent: function(){}, manual: true });
+
+        await Monitor._tick();
+        await new Promise(function(r){ setTimeout(r, 5300); });
+        await Monitor._tick();
+        const first = Store.data.distractions.length;
+
+        await new Promise(function(r){ setTimeout(r, 1600); });
+        await Monitor._tick();
+        const list = Store.data.distractions.map(function(d){ return { n: Store.data.distractions.length, s: d.seconds }; });
+        Monitor.stop();
+        return { first: first, total: Store.data.distractions.length, last: list[list.length-1] || null };
+    })()`);
+    ok('同一段只入库一次', grow.first === 1 && grow.total === 1, JSON.stringify(grow));
+    ok('时长随停留时间增长（不是永远 15 秒）', grow.last && grow.last.s >= 2, JSON.stringify(grow.last));
+
+    // 21. 换程序重新计时
+    const two = await js(`(async function(){
+        Store.data.distractions.length = 0;
+        Store.settings.lightDistractSec = 5;
+        Store.settings.heavyDistractSec = 5;
+        Monitor.stop();
+        Monitor.setPaperMode(false);
+        Monitor._setDeps({
+            idle: function(){ return 1; },
+            sample: { app: 'chrome', title: '哔哩哔哩', at: Date.now() },
+        });
+        Monitor.start('sess-two', { onEvent: function(){}, manual: true });
+
+        await Monitor._tick();
+        await new Promise(function(r){ setTimeout(r, 5300); });
+        await Monitor._tick();
+
+        Monitor._setDeps({
+            idle: function(){ return 1; },
+            sample: { app: 'douyin', title: '抖音', at: Date.now() },
+        });
+        await Monitor._tick();
+        await new Promise(function(r){ setTimeout(r, 5300); });
+        await Monitor._tick();
+
+        const n = Store.data.distractions.length;
+        const kinds = Store.data.distractions.map(function(d){ return d.app; });
+        Monitor.stop();
+        return { n: n, apps: kinds };
+    })()`);
+    ok('换一个应用 → 另起一条', two.n === 2, JSON.stringify(two));
+    ok('两条记录的应用不同', two.apps[0] !== two.apps[1], JSON.stringify(two.apps));
+
+    // -----------------------------------------------------------------
+    // 六、分类器本身（纯函数）
+    // -----------------------------------------------------------------
+    log('---- 六、classify 纯函数 ----');
+    const cls = await js(`(function(){
+        const cfg = { lightDistractSec: 15, heavyDistractSec: 60 };
+        return [
+            Monitor.classify({ idleSec: 3, category: 'study', selfFront: false, paperMode: false, cfg }),
+            Monitor.classify({ idleSec: 3, category: 'fun', selfFront: false, paperMode: false, cfg }),
+            Monitor.classify({ idleSec: 300, category: 'other', selfFront: false, paperMode: false, cfg }),
+            Monitor.classify({ idleSec: 300, category: 'fun', selfFront: false, paperMode: false, cfg }),
+            Monitor.classify({ idleSec: 300, category: 'study', selfFront: false, paperMode: true, cfg }),
+            Monitor.classify({ idleSec: null, category: 'fun', selfFront: false, paperMode: false, cfg }),
+        ];
+    })()`);
+    ok('classify: 学习类 → study', cls[0] === 'study', cls[0]);
+    ok('classify: 娱乐 → fun', cls[1] === 'fun', cls[1]);
+    ok('classify: 无操作 + 其他 → away', cls[2] === 'away', cls[2]);
+    ok('classify: 无操作 + 娱乐 → fun（在看视频）', cls[3] === 'fun', cls[3]);
+    ok('classify: 纸面模式 + 学习类 → none', cls[4] === 'none', cls[4]);
+    ok('classify: idle 读不到也不影响分类', cls[5] === 'fun', cls[5]);
+
+    // -----------------------------------------------------------------
+    // 七、音频：多选 + 播放方式
+    // -----------------------------------------------------------------
+    log('---- 七、音频播放列表 ----');
+
+    const audioUi = await js(`(function(){
+        const input = document.getElementById('audio-upload');
+        const mode = document.getElementById('sound-play-mode');
+        const row = document.getElementById('play-mode-row');
+        return {
+            hasInput: !!input,
+            multiple: !!(input && input.multiple),
+            modes: mode ? Array.from(mode.options).map(function(o){ return o.value; }) : [],
+            hasRow: !!row,
+            api: !!(window.Sound && Sound.attachFiles && Sound.setPlayMode && Sound.next && Sound.prev),
+        };
+    })()`);
+    ok('文件框支持多选', audioUi.multiple === true, String(audioUi.multiple));
+    ok('播放方式有四种', audioUi.modes.join(',') === 'list,single,once,shuffle', audioUi.modes.join(','));
+    ok('播放方式那一行存在', audioUi.hasRow === true);
+    ok('Sound 暴露 attachFiles / setPlayMode / next / prev', audioUi.api === true);
+
+    const audioPlay = await js(`(function(){
+        const mk = function(name, type){ return new File([new Uint8Array(2048)], name, { type: type }); };
+        const r1 = Sound.attachFiles([mk('a.mp3','audio/mpeg'), mk('b.mp3','audio/mpeg'), mk('c.wav','audio/wav')]);
+        const count = Sound.count;
+        const firstName = (Sound.playlist[0] || {}).name || '';
+
+        Sound.setPlayMode('single');
+        const loopOn = !!(Sound.localAudio && Sound.localAudio.loop);
+        Sound.setPlayMode('list');
+        const loopOff = !(Sound.localAudio && Sound.localAudio.loop);
+
+        // 混入一个非音频文件
+        const r2 = Sound.attachFiles([mk('note.txt','text/plain'), mk('d.mp3','audio/mpeg')]);
+        // 全不是音频
+        const r3 = Sound.attachFiles([mk('x.txt','text/plain')]);
+
+        return { added: r1.added, count: count, firstName: firstName,
+                 loopOn: loopOn, loopOff: loopOff,
+                 mixedAdded: r2.added, mixedRejected: r2.rejected,
+                 badAdded: r3.added, badRejected: r3.rejected,
+                 afterBad: Sound.count };
+    })()`);
+    ok('一次导入三首 → 列表里有三首', audioPlay.added === 3 && audioPlay.count === 3, JSON.stringify(audioPlay));
+    ok('第一首名字正确', audioPlay.firstName === 'a.mp3', audioPlay.firstName);
+    ok('单曲循环 → audio.loop = true', audioPlay.loopOn === true);
+    ok('切回列表循环 → audio.loop = false', audioPlay.loopOff === true);
+    ok('混选时只收音频（1 收 1 拒）', audioPlay.mixedAdded === 1 && audioPlay.mixedRejected === 1, JSON.stringify(audioPlay));
+    ok('全不是音频 → 一首都不收', audioPlay.badAdded === 0 && audioPlay.badRejected === 1, JSON.stringify(audioPlay));
+
+    // 「换一批文件」要替换列表，不是追加
+    ok('重新导入是替换而不是追加', audioPlay.afterBad === 1, 'afterBad=' + audioPlay.afterBad);
+
+    // 播放模式持久化
+    const persist = await js(`(function(){
+        onSoundPlayModeChange({ value: 'shuffle' });
+        Store.save();
+        const saved = Store.load && JSON.parse(localStorage.getItem('luojiaStoreV2') || '{}');
+        return { setting: Store.settings.soundPlayMode,
+                 stored: (saved.settings || {}).soundPlayMode,
+                 mode: window.Sound ? Sound.playMode : null };
+    })()`);
+    ok('播放方式写进设置', persist.setting === 'shuffle' && persist.stored === 'shuffle', JSON.stringify(persist));
+    ok('播放方式同步到引擎', persist.mode === 'shuffle', String(persist.mode));
+
+    // -----------------------------------------------------------------
+    // 八、纸面模式 UI
+    // -----------------------------------------------------------------
+    log('---- 八、纸面模式 UI ----');
+    const paper = await js(`(function(){
+        const el = document.getElementById('paper-mode');
+        const row = document.getElementById('paper-mode-row');
+        if (!el) return { has: false };
+        el.checked = true;
+        onPaperModeChange(el);
+        const on = { flag: Monitor.paperMode, setting: Store.settings.paperMode };
+        el.checked = false;
+        onPaperModeChange(el);
+        const off = { flag: Monitor.paperMode, setting: Store.settings.paperMode };
+        return { has: true, hasRow: !!row, on: on, off: off };
+    })()`);
+    ok('专注面板有纸面模式开关', paper.has === true && paper.hasRow === true);
+    ok('勾上 → 判定器进入纸面模式', paper.on && paper.on.flag === true, JSON.stringify(paper.on));
+    ok('取消 → 退回正常判定', paper.off && paper.off.flag === false, JSON.stringify(paper.off));
+
+    // 2026-11-21 补：开关必须有可见状态。
+    // 勾了忘关 = 下一场静默地什么都不记，报告里只显示"今天很专注"，
+    // 这种错比误报更难发现，所以要有徽标 + 阈值写清楚
+    const paperUi = await js(`(function(){
+        const el = document.getElementById('paper-mode');
+        el.checked = true;
+        onPaperModeChange(el);
+
+        // 徽标只在专注中才出现，这里手动置位模拟专注
+        const chip = document.getElementById('paper-chip');
+        isFocusing = true;
+        syncPaperModeUI();
+        const chipOn = chip && chip.style.display !== 'none';
+
+        const hintOn = document.getElementById('paper-hint').innerText;
+        el.checked = false;
+        isFocusing = false;
+        onPaperModeChange(el);
+        syncPaperModeUI();
+        const chipOff = chip && chip.style.display !== 'none';
+        const hintOff = document.getElementById('paper-hint').innerText;
+
+        return { chipOn, chipOff, hintOn, hintOff,
+                 threshold: Monitor.awayThreshold(Store.settings) };
+    })()`);
+    ok('开着纸面模式时，专注面板上有徽标', paperUi.chipOn === true, JSON.stringify(paperUi.chipOn));
+    ok('关掉后徽标消失', paperUi.chipOff === false);
+    ok('开着时文案说明"这一场"（不是永久设置）', /这一场/.test(paperUi.hintOn || ''), paperUi.hintOn);
+    ok('关着时文案写明离开阈值', /离开电脑超过 \d+ 分钟/.test(paperUi.hintOff || ''), paperUi.hintOff);
+    ok('离开阈值默认 5 分钟', paperUi.threshold === 300, String(paperUi.threshold));
+
+    // -----------------------------------------------------------------
+    // 八点五、装了网页哨兵之后：浏览器里写得出具体站点
+    //
+    // 用户 2026-11-25 报的两条：
+    //   「装扩展后知道浏览的网页类型，但分心记录写打开 edge，能否更精确」
+    //   「纸质模式似乎不会弹出窗口」
+    // 根因是同一个：判定只看进程名，浏览器永远只能落到 browser（中性、不计），
+    // 纸质模式又把非娱乐/社交全放过，于是刷 B 站也不提醒。
+    // -----------------------------------------------------------------
+    log('---- 八点五、浏览器 + 网页心跳 ----');
+
+    // 20. 扩展说是娱乐站 → switch，且文案写出域名
+    r = await run({
+        idle: 3, app: 'msedge', title: '哔哩哔哩 (゜-゜)つロ 干杯~-bilibili',
+        light: 5, heavy: 5, wait: 5300,
+        web: { host: 'bilibili.com', title: '哔哩哔哩', category: 'play' },
+    });
+    const webPlay = only(r);
+    ok('扩展说是娱乐站 → 记 switch 并计入分心',
+        webPlay && webPlay.kind === 'switch' && webPlay.counted === true, JSON.stringify(webPlay));
+    ok('文案写出具体站点，不再只是「打开 Edge」',
+        webPlay && /bilibili\.com/.test(webPlay.detail || ''), webPlay && webPlay.detail);
+
+    // 21. 扩展说是学习站 → study，不打扰
+    r = await run({
+        idle: 3, app: 'msedge', title: 'GitHub - 一个仓库',
+        light: 5, heavy: 5, wait: 5300,
+        web: { host: 'github.com', title: 'GitHub', category: 'work' },
+    });
+    const webWork = only(r);
+    ok('扩展说是学习站 → study，不计分心',
+        webWork && webWork.kind === 'study' && webWork.counted === false, JSON.stringify(webWork));
+    ok('学习站也写出域名', webWork && /github\.com/.test(webWork.detail || ''), webWork && webWork.detail);
+
+    // 22. 扩展也判不出来 → 仍是中性 browser
+    r = await run({
+        idle: 3, app: 'msedge', title: '某个没见过的站',
+        light: 5, heavy: 5, wait: 5300,
+        web: { host: 'example.com', title: '某个没见过的站', category: 'neutral' },
+    });
+    ok('扩展也判不出 → 仍是 browser，不计分心',
+        r.length === 1 && r[0].kind === 'browser' && r[0].counted === false, JSON.stringify(r));
+
+    // 23. 前台不是浏览器时，心跳不该被误用
+    r = await run({
+        idle: 3, app: 'winword', title: '第三章 电路分析.docx',
+        light: 5, heavy: 5, wait: 5300,
+        web: { host: 'bilibili.com', title: '哔哩哔哩', category: 'play' },
+    });
+    ok('前台是 Word 时，不被浏览器心跳带偏（仍是 study）',
+        r.length === 1 && r[0].kind === 'study', JSON.stringify(r));
+
+    // 24. 纸质模式 + 娱乐站 → 必须提醒（用户报的「纸质模式不弹窗」）
+    r = await run({
+        idle: 3, app: 'msedge', title: '抖音 - 记录美好生活',
+        paper: true, light: 5, heavy: 5, wait: 5300,
+        web: { host: 'douyin.com', title: '抖音', category: 'play' },
+    });
+    const paperPlay = only(r);
+    ok('纸质模式下刷抖音 → 仍然记一条并提醒',
+        paperPlay && paperPlay.counted === true && /douyin\.com/.test(paperPlay.detail || ''),
+        JSON.stringify(paperPlay));
+
+    // 25. 纸质模式 + 学习站 → 放过（这才是纸面模式的用途）
+    r = await run({
+        idle: 3, app: 'msedge', title: '讲义.pdf',
+        paper: true, light: 5, heavy: 5, wait: 5300,
+        web: { host: 'cnki.net', title: '知网', category: 'work' },
+    });
+    ok('纸质模式看知网 → 不记', r.length === 0, JSON.stringify(r));
+
+
+    const mainSrc = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+    ok('窗口关掉了后台节流（最小化后定时器照跑）',
+        /backgroundThrottling:\s*false/.test(mainSrc));
+
+    const monSrc = fs.readFileSync(path.join(ROOT, 'js', 'monitor.js'), 'utf8');
+    ok('不再用 blur 结算分心', !/addEventListener\('blur'/.test(monSrc));
+    ok('判定按 5 秒一轮采样', /TICK_MS\s*=\s*5000/.test(monSrc));
+
+    const appSrc = fs.readFileSync(path.join(ROOT, 'js', 'main.js'), 'utf8');
+    ok('启动处不再有「失焦就喊离开」的语音',
+        !/speak\(['\"]检测到离开/.test(appSrc));
+    ok('只有计数的分心才弹窗', /if\s*\(!ev\s*\|\|\s*!ev\.counted\)\s*return/.test(appSrc));
+
+    log('');
+    log(`TOTAL ${pass + fail}  PASS ${pass}  FAIL ${fail}`);
+    fs.writeFileSync(path.join(__dirname, 'check-monitor.log'), out.join('\n'), 'utf8');
+    console.log(out.join('\n'));
+    app.exit(fail === 0 ? 0 : 1);
+});

@@ -1,0 +1,564 @@
+// ===========================================================================
+// monitor.js —— 专注期间到底发生了什么
+//
+// 2026-11-20 用户实测反馈暴露了老版本的根本错误：
+//   它把「应用窗口失焦」直接当成「人分心了」。于是这四件事全被记成了污点：
+//     1. 捧着纸质讲义看二十分钟  → 记「离开电脑」
+//     2. 切到 Word / PDF 写笔记   → 记「切到其他窗口」
+//     3. 打开文件选择框导音频     → 记「切到其他窗口」
+//     4. 把应用最小化             → 记「切到其他窗口」
+//   四件都是正常学习行为。分心次数被污染，报告就没人信了。
+//
+// 现在的模型：两个独立事实，交叉判断。
+//
+//   事实 A｜人在不在电脑前
+//     powerMonitor.getSystemIdleTime()，全系统级，和窗口焦点无关。
+//     手不碰键鼠才会涨。这是唯一能判断「人还在不在」的信号。
+//
+//   事实 B｜人在电脑前时，前面是什么
+//     前台窗口采样（进程名 + 标题）+ AppRules 分类。2 秒一次。
+//
+//   判定表（category 来自 AppRules）：
+//     A 有操作 + 前台是自己 / 判不出来      → 正常专注，什么都不记
+//     A 有操作 + 前台是 study（Word/PDF/IDE）→ 记 study，不计数
+//     A 有操作 + 前台是 fun / social        → 记 switch，计数
+//     A 有操作 + 前台是 browser（用途不明） → 持续够久才记 switch，计数
+//     A 长时间无操作 + 前台是 fun / social  → 是真在看视频，记 switch，计数
+//     A 长时间无操作 + 其它                 → 记 idle「离开电脑前」，计数
+//
+//   进「分心次数」的是 fun / social / away。learning、browser、导文件都不进。
+//
+// 一个物理限制必须说清楚：不碰键鼠、又没切到别的程序时，
+// 系统在原理上无法区分「在看纸质书」和「人真的走了」。
+// 2026-11-21 用户拍板了取舍：不给系统猜，给自己说。
+//   纸面模式关（默认）→ 离开超过 5 分钟就算一次分心，因为这种情况多半是真走了；
+//   纸面模式开       → 明确声明「我在看纸质资料」，除娱乐/社交外一律不记。
+// 为什么是 5 分钟：接水、上厕所、拿快递都在 5 分钟内，不算；超过 5 分钟，
+// 在 25 分钟的番茄钟里已经吃掉五分之一，不记就是自欺。
+// 阈值不写死，跟着重度阈值放大（heavy×5），用户把标准调宽，这里一起宽。
+//
+// 2026-11-22 补：level 这条线原来是断的。
+//   policy() 每一类都写死 level:'light'，而界面里语音、回来条都要求 level==='heavy'，
+//   于是「分心提示」只剩屏幕边缘红一秒——人在浏览器里刷视频，那一下根本看不见。
+//   现在模型改成两段：进阈值记一条 light（通知 + 任务栏闪烁），
+//   继续待着到 escalateSec() 升 heavy（加语音）。升级只发生一次。
+// ===========================================================================
+(function (global) {
+    'use strict';
+
+    const TICK_MS = 5000;                    // 5 秒一轮。够快，开销可忽略
+    const FG_KEEP_MS = 10 * 60 * 1000;       // 只留最近 10 分钟的前台样本
+
+    const state = {
+        running: false,
+        sessionId: null,
+        onEvent: null,
+        tickTimer: null,
+        busy: false,
+        fgSamples: [],
+        fgOff: null,
+
+        // 当前「连续段」：同一个程序、同一个类别，算一段。
+        // 换程序就重新计时，避免"在 B 站 10 分钟 + 在抖音 5 分钟"被合成一条
+        segKey: '',
+        segStart: 0,
+        segEventId: null,
+        // 这一段是否已经升级成「重度打扰」（语音 + 强通知）
+        segEscalated: false,
+
+        // 离线那条的 id，避免每 5 秒重记一次
+        awayEventId: null,
+
+        suspendedUntil: 0,   // 系统模态框（文件选择/弹窗）期间暂停判定
+        paperMode: false,
+        lastDecision: null,  // 给测试和调试看的最近一次判定
+        tickCount: 0,
+
+        // AI 补判的结果：「产品名|厂商」→ 'study' 或 ''（空串＝问过但判不出来）。
+        // 只存内存，落盘那份在主进程（userData/app-ai.json），这里只是省一次 IPC。
+        appUse: new Map(),
+        appAsking: new Set(),
+    };
+
+    // -----------------------------------------------------------------------
+    // 纯判定：输入一组事实，输出「这算哪一类」。不碰 Store，方便单测
+    //
+    // @returns {'none'|'away'|'self'|'study'|'browser'|'fun'|'social'}
+    // -----------------------------------------------------------------------
+    function classify({ idleSec, category, selfFront, paperMode, cfg }) {
+        const heavy = Math.max(5, Number(cfg && cfg.heavyDistractSec) || 60);
+        // 离开阈值：至少 5 分钟，且不低于重度阈值的五倍。
+        // 不用 lightDistractSec(15s)：翻一页纸、想一个式子就会超 15 秒，
+        // 那个粒度适合「切走了」，不适合「人走了」
+        const awaySec = Math.max(300, heavy * 5);
+        const away = idleSec != null && idleSec >= awaySec;
+
+        // 纸面模式：只把娱乐和社交当分心，其余一律放过
+        if (paperMode && category !== 'fun' && category !== 'social') return 'none';
+
+        if (away) {
+            // 人不动，但前面放着视频/聊天 → 是「在看」，不是「离开」
+            if (category === 'fun' || category === 'social') return category;
+            return 'away';
+        }
+
+        if (selfFront) return 'self';
+        if (!category || category === 'unknown' || category === 'other') return 'none';
+        return category;   // study / browser / fun / social
+    }
+
+    /** 各类型对应的阈值（秒）与是否计入分心次数 */
+    function policy(type, cfg) {
+        const light = Math.max(5, Number(cfg && cfg.lightDistractSec) || 15);
+        const heavy = Math.max(light, Number(cfg && cfg.heavyDistractSec) || 60);
+        switch (type) {
+            case 'fun':
+            case 'social':
+                return { threshold: light, counted: true, level: 'light' };
+            case 'browser':
+                // 浏览器是中性的：同一个 Edge 可能在看网课、查资料、也可能刷视频。
+                // 标题能认出站点（哔哩哔哩/抖音/微博/知乎）的，在 categorize
+                // 里已经归到 fun 了；走到这里的都是判不出用途的。
+                // 这种只记一条中性记录——把网课记成「分心」的代价，比漏一次短视频大得多
+                return { threshold: heavy, counted: false, level: 'light' };
+            case 'study':
+                return { threshold: light, counted: false, level: 'light' };
+            case 'away':
+                // 2026-11-21 从「不计数」改成「计数」：纸面模式关着的时候，
+                // 人离开电脑就是这段专注被中断了，该进账。
+                // level 仍是 light —— 人不在屏幕前，弹窗和语音都没人看，
+                // 只有「全程红屏闪烁」那种重度待遇才会在回来时被看见，那是骚扰
+                return { threshold: 0, counted: true, level: 'light' };
+            default:
+                return { threshold: Infinity, counted: false, level: 'light' };
+        }
+    }
+
+    /** 离开多久才算一次分心。界面上的说明文字要用它，别写死 5 分钟 */
+    function awayThreshold(cfg) {
+        const heavy = Math.max(5, Number(cfg && cfg.heavyDistractSec) || 60);
+        return Math.max(300, heavy * 5);
+    }
+
+    /**
+     * 在娱乐/社交里待多久，才从「轻提醒」升到「重打扰」。
+     *
+     * 2026-11-22 之前这里没有这个概念：policy() 每一类都返回 level:'light'，
+     * 而语音和回来条都要求 level==='heavy'——于是它们从来没被触发过。
+     * 用户实测「刷 B 站没有提示」查下来就是这个断链，不是扩展没装。
+     *
+     * 线用 heavyDistractSec（设置里叫「浏览器那条」，默认 60 秒）。
+     * 借它是因为它本来就是「停留多久算真的走神」这条标准，
+     * 用户已经能调；再单开一个数字只会让设置页更难懂。
+     */
+    function escalateSec(cfg) {
+        const light = Math.max(5, Number(cfg && cfg.lightDistractSec) || 15);
+        const heavy = Math.max(light, Number(cfg && cfg.heavyDistractSec) || 60);
+        return Math.max(light + 5, heavy);
+    }
+
+    /** 文案。detail 里要能读出「去了哪」，但不能像在骂人 */
+    function describe(type, { app, title, idleSec, label, category, site }) {
+        const where = label || app || '别的地方';
+        if (type === 'away') {
+            const m = Math.max(1, Math.round((idleSec || 0) / 60));
+            return `离开电脑前，未操作 ${m} 分钟`;
+        }
+        if (type === 'study') {
+            // 浏览器里看文档时，写出具体站点比「在 Edge 里」有用得多
+            return site ? `在 ${where} 看 ${site}` : `在 ${where} 里`;
+        }
+        if (type === 'browser') {
+            if (site) return `在 ${where}：${site}（用途不明）`;
+            const t = String(title || '').trim();
+            // 「新标签页」这类是浏览器自己填的占位标题，不含任何信息。
+            // 拿它当说明，等于告诉用户「你在浏览器：新标签页」，纯噪音
+            const useless = !t || /^(新标签页|新建标签页|new tab|about:blank|untitled)/i.test(t);
+            return useless ? '在浏览器（用途不明）' : `在浏览器：${t.slice(0, 24)}`;
+        }
+        // fun / social
+        return site ? `在 ${where} 看 ${site}` : `切到 ${where}`;
+    }
+
+    // -----------------------------------------------------------------------
+    function start(sessionId, { onEvent, manual } = {}) {
+        stop();
+        state.running = true;
+        state.sessionId = sessionId;
+        state.onEvent = onEvent || null;
+        state.fgSamples = [];
+        state.segKey = '';
+        state.segStart = 0;
+        state.segEventId = null;
+        state.segEscalated = false;
+        state.awayEventId = null;
+        state.suspendedUntil = 0;
+        state.busy = false;
+        state.tickCount = 0;
+
+        // 前台采样只在专注期间开。采不到（没 PowerShell / 被杀软拦）就静默降级：
+        // 判定退化成「只认人走了」，不误报分心——宁可少记，不可错记。
+        // 注入了 sample 的场景（验证脚本）不需要真进程
+        if (!deps.sample && window.foreground) {
+            window.foreground.start().catch(() => { });
+            state.fgOff = window.foreground.onSample((s) => {
+                state.fgSamples.push(s);
+                const cut = Date.now() - FG_KEEP_MS;
+                while (state.fgSamples.length && state.fgSamples[0].at < cut) state.fgSamples.shift();
+            });
+        }
+
+        // 第一轮延后 3 秒：让前台采样先攒一两个样本，否则首轮全是 unknown
+        // manual 模式（只有验证脚本会用）不装定时器，由脚本自己调 _tick 控制节奏，
+        // 否则一个测试要等真实时间走够 20 秒
+        if (manual) return;
+        setTimeout(() => { if (state.running) tick(); }, 3000);
+        state.tickTimer = setInterval(tick, TICK_MS);
+    }
+
+    function stop() {
+        state.running = false;
+        state.sessionId = null;
+        if (state.tickTimer) {
+            clearInterval(state.tickTimer);
+            state.tickTimer = null;
+        }
+        if (state.fgOff) {
+            state.fgOff();
+            state.fgOff = null;
+        }
+        if (!deps.sample && window.foreground) window.foreground.stop().catch(() => { });
+        state.fgSamples = [];
+        state.segKey = '';
+        state.segEventId = null;
+        state.segEscalated = false;
+        state.awayEventId = null;
+        state.busy = false;
+    }
+
+    /** 系统模态框期间暂停判定（打开文件选择框、系统弹窗时前台会变） */
+    function suspend(ms) {
+        const until = Date.now() + Math.max(1000, Number(ms) || 30000);
+        if (until > state.suspendedUntil) state.suspendedUntil = until;
+        // 被打断的段不算数：回来重新计时，避免「去选文件 40 秒」被算成一段
+        state.segKey = '';
+        state.segStart = 0;
+        state.segEventId = null;
+        state.segEscalated = false;
+    }
+
+    function setPaperMode(on) {
+        state.paperMode = Boolean(on);
+        // 切换模式时把上一段的痕迹清掉，否则「切过去不算、切回来算」会串
+        state.segKey = '';
+        state.segStart = 0;
+        state.segEventId = null;
+        state.segEscalated = false;
+    }
+
+    // 取事实的三个入口。正常路径走真实的 powerMonitor / 前台采样 / 网页心跳；
+    // 验证脚本可以注掉它们，用固定的场景代替——否则一个判定表要真起二十次
+    // PowerShell，跑一轮五分钟。
+    const deps = { idle: null, sample: null, web: null };
+
+    function readIdle() {
+        if (deps.idle) return Promise.resolve(deps.idle());
+        if (window.system && typeof window.system.idle === 'function') {
+            return Promise.resolve(window.system.idle());
+        }
+        return Promise.resolve(null);
+    }
+
+    function latestFg() {
+        if (deps.sample) return deps.sample;
+        const arr = state.fgSamples;
+        for (let i = arr.length - 1; i >= 0; i--) {
+            if (arr[i].app || arr[i].title) return arr[i];
+        }
+        return { app: '', title: '', at: 0 };
+    }
+
+    /**
+     * 此刻浏览器里是什么站。没有网页哨兵 / 没装扩展时返回 null。
+     *
+     * 正常路径读 window.WebSentinel（js/webreport.js 维护的心跳）；
+     * 验证脚本可以用 deps.web 直接给一个固定值，不用真起一个扩展。
+     */
+    function latestWeb() {
+        if (typeof deps.web === 'function') return deps.web();
+        if (window.WebSentinel && typeof window.WebSentinel.latest === 'function') {
+            try { return window.WebSentinel.latest(); } catch (e) { return null; }
+        }
+        return null;
+    }
+
+    function setDeps(d) {
+        // 只改传进来的项。原来三项一起覆盖，验证脚本只想注 idle 时
+        // 会把 web / sample 顺手清成 null，判定就悄悄退化了
+        if (!d) return;
+        if ('idle' in d) deps.idle = d.idle || null;
+        if ('sample' in d) deps.sample = d.sample || null;
+        if ('web' in d) deps.web = d.web || null;
+    }
+
+    function isSelfApp(app) {
+        const a = String(app || '').toLowerCase().replace(/\.exe$/, '');
+        return a === 'ai-focus' || a === 'electron';
+    }
+
+    /** AI 补判的缓存键。形状和主进程 lib/appbrain.js 的 appKey 一致 */
+    function appUseKey(meta) {
+        return String(meta.product || '').toLowerCase() + '|' + String(meta.company || '').toLowerCase();
+    }
+
+    /**
+     * 问一次主进程：这个软件算什么用途。
+     *
+     * 同一款软件只发一次请求；「判不出来」也要记下来，否则每 5 秒问一遍。
+     * 没有宿主接口时（验证脚本、直接用浏览器打开页面）静默跳过。
+     */
+    function askAppUse(key, meta) {
+        if (state.appAsking.has(key)) return;
+        if (!window.host || typeof window.host.classifyApp !== 'function') return;
+        state.appAsking.add(key);
+        Promise.resolve(window.host.classifyApp({
+            product: meta.product,
+            company: meta.company,
+            desc: meta.desc,
+        })).then((r) => {
+            state.appUse.set(key, (r && r.category) || '');
+        }).catch(() => {
+            state.appUse.set(key, '');
+        }).finally(() => {
+            state.appAsking.delete(key);
+        });
+    }
+
+    /**
+     * 清掉 AI 补判的内存缓存。
+     * 用户开关切换时要调一次：关着的时候问不出来，结论全是空串，
+     * 不清理的话重新打开也永远是 other。
+     */
+    function resetAppUse() {
+        state.appUse.clear();
+        state.appAsking.clear();
+    }
+
+    // -----------------------------------------------------------------------
+    async function tick() {
+        if (!state.running || state.busy) return;
+        if (Date.now() < state.suspendedUntil) return;
+        state.busy = true;
+        state.tickCount += 1;
+
+        try {
+            let idleSec = null;
+            try {
+                idleSec = await readIdle();
+            } catch (_) {
+                idleSec = null;   // 浏览器环境读不到，退化成只靠前台判断
+            }
+            if (!state.running) return;
+
+            const fg = latestFg();
+            const appFull = fg.app || '';
+            const title = fg.title || '';
+            // 版本信息（产品名/描述/公司名）。规则表判不出来时用它兜一层，
+            // 覆盖 WPS、Outlook、Foxit 这类进程名不在表里的软件。
+            // 没采到（老脚本、受保护进程）就是 null，判定退化成原来的样子
+            const meta = fg.meta || null;
+            const selfFront = isSelfApp(appFull) || (!appFull && !title);
+
+            let category0 = (window.AppRules && window.AppRules.categorize)
+                ? window.AppRules.categorize(appFull, title, meta)
+                : 'unknown';
+
+            // 第四层：AI 补判。
+            //
+            // 只在前三层都判不出（other）、且拿得到产品名时才走。发出去的是
+            // 产品名 / 厂商 / 文件描述，不发窗口标题——标题里有文件名和聊天对象名。
+            //
+            // 结论只可能是 study：模型不被允许答 fun（那会进分心次数，等于扣分）。
+            // 所以这一层只能让记录更完整，不能凭空多出一次分心。
+            //
+            // 异步、不 await。命中缓存立刻生效；没命中就发一次请求，结果进 appUse，
+            // 下一轮 tick 才用得上。让 5 秒一轮的判定等一次网络往返，代价不划算。
+            const rawCategory = category0;
+            if (category0 === 'other' && meta && meta.product) {
+                const akey = appUseKey(meta);
+                if (state.appUse.has(akey)) {
+                    const ai = state.appUse.get(akey);
+                    if (ai) category0 = ai;
+                } else {
+                    askAppUse(akey, meta);
+                }
+            }
+
+            const label = (window.AppRules && window.AppRules.label)
+                ? window.AppRules.label(appFull, meta)
+                : appFull;
+
+            // 装没装网页哨兵，差别就在这一段。
+            //
+            // 没装：浏览器只能靠窗口标题猜，猜不出就是 browser（中性、不计分心），
+            //       所以记录写「在浏览器（用途不明）」——不装扩展也是这个结论，
+            //       不会因为分不清就冤枉你。
+            // 装了：扩展每 30 秒说一次"现在这个标签页是哪个站、它自己怎么分类"。
+            //       域名是硬事实，比从标题里认关键词准，所以它覆盖标题的判断。
+            //       分心记录这才写得出「在 Edge 看 bilibili.com」，
+            //       而不是用户看到的「打开 Edge」。
+            const web = latestWeb();
+            let category = category0;
+            let site = '';
+            const isBrowser = !!(window.AppRules && window.AppRules.isBrowser
+                && window.AppRules.isBrowser(appFull));
+            if (web && web.host && isBrowser) {
+                site = web.host;
+                if (web.category === 'play' && category !== 'social') category = 'fun';
+                else if (web.category === 'work') category = 'study';
+            }
+
+            const cfg = Store.settings;
+            const type = classify({
+                idleSec, category, selfFront,
+                paperMode: state.paperMode, cfg,
+            });
+
+            state.lastDecision = {
+                at: Date.now(), type, idleSec, app: appFull, title,
+                category, category0, rawCategory, site, selfFront, meta,
+            };
+
+            // ---- 人走了：单独一条，不计数，每轮刷新时长 ----
+            if (type === 'away') {
+                closeSeg();
+                recordAway(idleSec, { app: appFull, title, category });
+                return;
+            }
+
+            // ---- 正常专注 / 判不出来：清段 ----
+            if (type === 'self' || type === 'none') {
+                closeSeg();
+                state.awayEventId = null;
+                return;
+            }
+
+            state.awayEventId = null;
+
+            // ---- 学习 / 浏览器 / 娱乐 / 社交：按「连续段」处理 ----
+            // 站点进 key：在 Edge 里从 B 站切到知乎是两件事，不该合成一段
+            const key = `${appFull}|${category}|${type}|${site}`;
+            if (key !== state.segKey) {
+                state.segKey = key;
+                state.segStart = Date.now();
+                state.segEventId = null;
+                state.segEscalated = false;
+            }
+            const dur = Math.max(0, Math.round((Date.now() - state.segStart) / 1000));
+            const pol = policy(type, cfg);
+
+            if (!state.segEventId) {
+                if (dur < pol.threshold) return;   // 还没到阈值，先不记
+                // kind：学习类记 study、浏览器记 browser、娱乐社交记 switch。
+                // 界面和报告靠 kind 决定要不要把它算成「分心」
+                const kindOf = { study: 'study', browser: 'browser' };
+                const ev = push({
+                    kind: kindOf[type] || 'switch',
+                    counted: pol.counted,
+                    level: pol.level,
+                    detail: describe(type, { app: appFull, title, idleSec, label, category, site }),
+                    seconds: dur,
+                    app: appFull, appTitle: title, category, site,
+                });
+                state.segEventId = ev ? ev.id : null;
+                return;
+            }
+
+            // 已经记过：刷新时长，到点了升重度
+            if (pol.counted && state.segEventId) {
+                if (Store.touchDistraction) Store.touchDistraction(state.segEventId, dur);
+
+                // 人一直没回来 → 等到重度线再喊一次。只喊一次，不能每 5 秒喊一次
+                if (!state.segEscalated && dur >= escalateSec(cfg)) {
+                    state.segEscalated = true;
+                    const ev = Store.escalateDistraction
+                        ? Store.escalateDistraction(state.segEventId, dur)
+                        : null;
+                    if (ev && typeof state.onEvent === 'function') {
+                        try {
+                            state.onEvent(ev);
+                        } catch (e) {
+                            console.warn('[monitor] 升级回调出错：', e.message);
+                        }
+                    }
+                }
+            }
+        } finally {
+            state.busy = false;
+        }
+    }
+
+    function closeSeg() {
+        state.segKey = '';
+        state.segStart = 0;
+        state.segEventId = null;
+        state.segEscalated = false;
+    }
+
+    function recordAway(idleSec, where) {
+        const dur = Math.round(idleSec || 0);
+        if (state.awayEventId) {
+            if (Store.touchDistraction) Store.touchDistraction(state.awayEventId, dur);
+            return;
+        }
+        // 一条「离开」只记一次，时长往后刷新。离开 40 分钟也是 1 次分心，
+        // 不是 40 次 —— 次数记的是「被打断了几回」，不是分钟数
+        const ev = push({
+            kind: 'idle',
+            counted: true,
+            level: 'light',
+            detail: describe('away', { idleSec, ...where }),
+            seconds: dur,
+            app: where.app, appTitle: where.title, category: where.category,
+        });
+        state.awayEventId = ev ? ev.id : null;
+    }
+
+    function push(ev) {
+        if (!state.sessionId) return null;
+        const saved = Store.addDistraction(Object.assign({ sessionId: state.sessionId }, ev));
+        // 回调要拿到完整对象（含 id / counted），界面靠 kind 决定弹不弹窗
+        if (typeof state.onEvent === 'function') {
+            try {
+                state.onEvent(saved || ev);
+            } catch (e) {
+                console.warn('[monitor] 回调出错：', e.message);
+            }
+        }
+        return saved;
+    }
+
+    // 手动记一次分心（按钮触发）。这个一定算分心，不分类
+    function manual(detail) {
+        if (!state.sessionId) return null;
+        return push({
+            kind: 'manual',
+            counted: true,
+            level: 'light',
+            detail: detail || '手动记录分心',
+            seconds: 0,
+        });
+    }
+
+    global.Monitor = {
+        start, stop, manual, suspend, setPaperMode, resetAppUse,
+        classify, policy, awayThreshold, escalateSec, describe,
+        // 下划线开头 = 内部接口。验证脚本要按固定节奏驱动判定，
+        // 页面代码不应该调它（正常路径靠 start 里的定时器）
+        _tick: tick,
+        _setDeps: setDeps,
+        get isRunning() { return state.running; },
+        get paperMode() { return state.paperMode; },
+        get lastDecision() { return state.lastDecision; },
+    };
+})(window);

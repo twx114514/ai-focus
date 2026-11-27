@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>停一下</title>
+    <style>
+        html, body {
+            height: 100%;
+            margin: 0;
+        }
+
+        body {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #faf8f3;
+            color: #3f3a33;
+            font: 16px/2 "Microsoft YaHei", system-ui, sans-serif;
+            text-align: center;
+        }
+
+        .box {
+            max-width: 460px;
+            padding: 40px 32px;
+            border: 1px solid #e6e0d4;
+            border-radius: 14px;
+            background: #fffdf8;
+            box-shadow: 0 10px 30px rgba(80, 70, 55, 0.08);
+        }
+
+        h1 {
+            font-size: 26px;
+            color: #b8432b;
+            margin: 0 0 18px;
+            letter-spacing: 4px;
+            font-weight: normal;
+        }
+
+        p {
+            font-size: 15px;
+            color: #6b6358;
+            margin: 0 0 10px;
+        }
+
+        .small {
+            font-size: 12px;
+            color: #9a9186;
+            margin-top: 22px;
+            line-height: 1.8;
+        }
+
+        a {
+            display: inline-block;
+            margin-top: 22px;
+            padding: 9px 22px;
+            border: 1px solid #b8432b;
+            border-radius: 8px;
+            color: #b8432b;
+            text-decoration: none;
+            font-size: 14px;
+            cursor: pointer;
+            background: none;
+            font-family: inherit;
+        }
+
+        a:hover {
+            background: #b8432b;
+            color: #fff;
+        }
+    </style>
+</head>
+<body>
+    <div class="box">
+        <h1>停一下</h1>
+        <p>这个页面已经看了 90 秒了。</p>
+        <p>刚才那个目标，还差多少？</p>
+        <button id="back">我知道，回去</button>
+        <div class="small">
+            这是浏览器扩展做的页面跳转，不是强制封锁。<br>
+            按后退键或改地址栏都能回去——所以它靠的是提醒，不是权限。
+        </div>
+    </div>
+    <script src="blocked.js"></script>
+</body>
+</html>

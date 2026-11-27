@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <style>
+        body {
+            width: 260px;
+            margin: 0;
+            padding: 14px 16px 16px;
+            font: 13px/1.7 "Microsoft YaHei", system-ui, sans-serif;
+            color: #3f3a33;
+            background: #faf8f3;
+        }
+
+        h1 {
+            font-size: 14px;
+            margin: 0 0 4px;
+            color: #b8432b;
+        }
+
+        .sub {
+            font-size: 11px;
+            color: #9a9186;
+            margin-bottom: 12px;
+        }
+
+        label {
+            display: flex;
+            align-items: flex-start;
+            gap: 8px;
+            padding: 8px 0;
+            cursor: pointer;
+            border-top: 1px solid #ece7dd;
+        }
+
+        label input {
+            margin-top: 3px;
+        }
+
+        .hint {
+            font-size: 11px;
+            color: #9a9186;
+            margin-top: 10px;
+            line-height: 1.6;
+        }
+
+        #state {
+            margin-top: 10px;
+            padding: 6px 8px;
+            border-radius: 6px;
+            background: #f2eee5;
+            font-size: 11px;
+            color: #6b6358;
+            word-break: break-all;
+        }
+    </style>
+</head>
+<body>
+    <h1>珞珈专注 · 网页哨兵</h1>
+    <div class="sub">只上报域名和标题，不读页面内容</div>
+
+    <label>
+        <input type="checkbox" id="enabled">
+        <span>启用上报<br><span class="hint">关掉后专注助手不再收到任何网页信息</span></span>
+    </label>
+
+    <label>
+        <input type="checkbox" id="block">
+        <span>娱乐网页 90 秒后跳转提示页<br><span class="hint">是跳转不是禁止，按后退能回去</span></span>
+    </label>
+
+    <div id="state">正在读取…</div>
+
+    <div class="hint">
+        本机应用没开时，数据直接丢弃，不会攒着补发。
+    </div>
+
+    <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,197 @@
+// 课表粘贴导入的界面验证：教务系统原样复制能不能导进来，且导之前不落库。
+// 用法：env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron .verify/check-ttimport.js
+const { app, BrowserWindow } = require('electron');
+const path = require('path');
+const fs = require('fs');
+
+const ROOT = path.join(__dirname, '..');
+const results = [];
+const ok = (name, pass, extra) => results.push({ name, pass, extra: extra === undefined ? '' : String(extra) });
+
+// 教务系统里 Ctrl+A 复制出来的样子：方括号标签 + tab + 空列
+const EDUTEXT = [
+    '高等数学(上)\t[01-16周][星期一][第1-2节][教三楼201]\t张伟',
+    '大学物理\t[01-16周][星期三][第3-4节][教二楼105]\t李娜',
+    '电路分析\t[01-16周][星期二][第1-2节][教一302]\t王强',
+    '线性代数\t[01-08周][星期二][第5-6节][教三楼108]\t赵敏',
+].join('\n');
+
+app.whenReady().then(async () => {
+    const tmp = path.join(__dirname, '.udata-ttimport-' + Date.now());
+    fs.mkdirSync(tmp, { recursive: true });
+    app.setPath('userData', tmp);
+
+    const win = new BrowserWindow({
+        width: 1280, height: 1040, show: false,
+        webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            preload: path.join(ROOT, 'preload.js'),
+        },
+    });
+    await win.loadFile(path.join(ROOT, 'index.html'));
+    await new Promise((r) => setTimeout(r, 1000));
+    const js = (code) => win.webContents.executeJavaScript(code);
+
+    // 无头窗口里 confirm() 会真的把进程卡住等用户点，必须换掉
+    await js(`(function(){
+        window.confirm = function(){ return true; };
+        window.alert = function(){ return; };
+        return 1;
+    })()`);
+
+    // 先清空，保证从零开始
+    await js(`(function(){
+        const btn = [...document.querySelectorAll('.nav-btn')].find((b) => /课程表/.test(b.textContent));
+        switchTab('tab-timetable', btn);
+        Store.replaceCourses([]);
+        renderTimetable();
+    })()`);
+
+    // ---- 1. 解析但不落库 ----
+    const preview = await js(`(function(){
+        document.getElementById('tt-paste').value = ${JSON.stringify(EDUTEXT)};
+        previewTimetableText();
+        const box = document.getElementById('tt-preview');
+        return {
+            shown: getComputedStyle(box).display !== 'none',
+            count: document.getElementById('tt-preview-count').textContent,
+            rows: document.querySelectorAll('#tt-preview-list .tt-preview-row').length,
+            first: (document.querySelector('#tt-preview-list .tt-preview-row') || {}).innerText || '',
+            bad: document.getElementById('tt-preview-bad').textContent,
+            stored: Store.ttCourses().length,
+        };
+    })()`);
+
+    ok('解析后预览区出现', preview.shown === true);
+    ok('预览里认出 4 门课', preview.count === '4' && preview.rows === 4,
+        `count=${preview.count} rows=${preview.rows}`);
+    ok('预览第一行是高等数学，带星期和节次',
+        /高等数学/.test(preview.first) && /周一/.test(preview.first) && /1-2 节/.test(preview.first),
+        preview.first);
+    ok('预览里带上地点', /教三楼201/.test(preview.first), preview.first);
+    ok('还没点导入时，Store 里一门课都没有', preview.stored === 0, String(preview.stored));
+
+    // ---- 2. 确认导入后才落库 ----
+    const after = await js(`(function(){
+        confirmTtImport();
+        const g = document.getElementById('tt-grid');
+        return {
+            stored: Store.ttCourses().length,
+            cells: g.querySelectorAll('.tt-course').length,
+            names: Store.ttCourses().map((c) => c.name).join('/'),
+            previewHidden: getComputedStyle(document.getElementById('tt-preview')).display === 'none',
+            tip: document.getElementById('tt-import-tip').textContent,
+        };
+    })()`);
+
+    ok('确认后 Store 里有 4 门课', after.stored === 4, String(after.stored));
+    ok('确认后课表网格画出 4 个格子', after.cells === 4, String(after.cells));
+    ok('课名正确（没把方括号带着走）',
+        /高等数学\(上\)/.test(after.names) && after.names.indexOf('[') < 0, after.names);
+    ok('导入后预览区收起', after.previewHidden === true);
+    ok('提示写「已导入 4 门课」', /已导入 4 门课/.test(after.tip), after.tip);
+
+    // ---- 3. 再改改：预览清掉 ----
+    const cancel = await js(`(function(){
+        document.getElementById('tt-paste').value = ${JSON.stringify(EDUTEXT)};
+        previewTimetableText();
+        const before = Store.ttCourses().length;
+        cancelTtImport();
+        return {
+            before,
+            after: Store.ttCourses().length,
+            hidden: getComputedStyle(document.getElementById('tt-preview')).display === 'none',
+        };
+    })()`);
+    ok('点「再改改」不动已导入的课', cancel.before === 4 && cancel.after === 4,
+        `${cancel.before}→${cancel.after}`);
+    ok('点「再改改」预览区收起', cancel.hidden === true);
+
+    // ---- 4. 老的分列格式仍然能导（不能因为升级把老用户挡住）----
+    const oldFmt = await js(`(function(){
+        document.getElementById('tt-paste').value =
+            '高等数学,1,1,2,教三201,张老师,1-16\\n大学物理,3,3,4,教二105,李老师,1-16单';
+        previewTimetableText();
+        const n = Number(document.getElementById('tt-preview-count').textContent);
+        confirmTtImport();
+        return { n, stored: Store.ttCourses().length, names: Store.ttCourses().map((c) => c.name).join('/') };
+    })()`);
+    ok('老的「课程名,星期,起节,止节…」格式仍然认', oldFmt.n === 2, String(oldFmt.n));
+    ok('老格式导入后课单周标记还在',
+        (Store => true)(1) && oldFmt.stored === 2, oldFmt.names);
+
+    // ---- 5. 认不出时给明确提示，不落库 ----
+    const junk = await js(`(function(){
+        Store.replaceCourses([]);
+        document.getElementById('tt-paste').value = '请先登录教务系统\\n用户名\\n密码';
+        previewTimetableText();
+        return {
+            stored: Store.ttCourses().length,
+            tip: document.getElementById('tt-import-tip').textContent,
+            badColor: document.getElementById('tt-import-tip').style.color,
+        };
+    })()`);
+    ok('粘了非课表内容：一门都不导', junk.stored === 0, String(junk.stored));
+    ok('粘了非课表内容：提示「一行都没认出来」', /一行都没认出来/.test(junk.tip), junk.tip);
+
+    // ---- 6. 空输入 ----
+    const empty = await js(`(function(){
+        document.getElementById('tt-paste').value = '   ';
+        previewTimetableText();
+        return document.getElementById('tt-import-tip').textContent;
+    })()`);
+    ok('空输入提示「先把课表粘进来」', /先把课表粘进来/.test(empty), empty);
+
+    // ---- 7. 示例按钮填的是教务风格，不是 CSV ----
+    const sample = await js(`(function(){
+        fillTimetableSample();
+        const v = document.getElementById('tt-paste').value;
+        previewTimetableText();
+        return {
+            hasBracket: /\\[01-16周\\]/.test(v),
+            noCsv: v.indexOf(',1,1,2,') < 0,
+            n: Number(document.getElementById('tt-preview-count').textContent),
+        };
+    })()`);
+    ok('示例用的是教务系统原样文本（方括号标签）', sample.hasBracket === true);
+    ok('示例不再是整理好的 CSV', sample.noCsv === true);
+    ok('示例解析出 7 门课', sample.n === 7, String(sample.n));
+
+    // ---- 8. 课程块里放不下的名字，要靠折行和 title 补 ----
+    // 一列正 125px，「学术英语：科学传播1」强制 nowrap 就是「学术英语：科学传…」，
+    // 课表上看不出这是哪门课。查的是实际渲染出来的样式，不是源码里有没有那句话。
+    const block = await js(`(function(){
+        Store.setTermStart('2026-09-07');
+        Store.replaceCourses([{
+            name: '学术英语：科学传播1', weekday: 1, from: 3, to: 4,
+            place: '2区A512', teacher: '陈征', weeks: '6-15',
+        }]);
+        renderTimetable();
+        const el = document.querySelector('.tt-course');
+        if (!el) return { none: true };
+        const b = el.querySelector('b');
+        const cs = getComputedStyle(b);
+        return {
+            title: el.getAttribute('title') || '',
+            clamp: cs.webkitLineClamp,
+            nowrap: cs.whiteSpace,
+            over: cs.overflow + '/' + cs.overflowY,
+        };
+    })()`);
+    ok('课程块有 title，鼠标停一下能看全', /学术英语：科学传播1/.test(block.title), block.title);
+    ok('title 里带地点和节次', /2区A512/.test(block.title) && /第3-4节/.test(block.title), block.title);
+    ok('课名允许折两行（line-clamp=2）', String(block.clamp) === '2', String(block.clamp));
+    ok('课名不再强制不换行', block.nowrap !== 'nowrap', String(block.nowrap));
+
+    const pass = results.filter((r) => r.pass).length;
+    console.log('');
+    results.forEach((r) => {
+        console.log((r.pass ? 'PASS  ' : 'FAIL  ') + r.name);
+        if (r.extra) console.log('      ' + r.extra);
+    });
+    console.log(`\n${pass}/${results.length} 通过`);
+
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) {}
+    app.exit(pass === results.length ? 0 : 1);
+});

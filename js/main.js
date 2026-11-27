@@ -1,0 +1,5740 @@
+﻿// ===========================================================================
+// main.js —— 界面逻辑
+//
+// 改动说明（对照原版）：
+//   原 :1   appData 全局变量 → 由 Store 接管
+//   原 :33  倒计时用 currentSeconds-- → 改为 deadline 反算，休眠/后台不漂移
+//   原 :77  simulateFocus 用 Math.random 造假分心 → 删除，数据由 Monitor 真实产生
+//   原 :98  六个图表全部假数据 → 交给 Charts 从 Store 计算
+//   原 :133 各面板读 appData → 改读 Store.statsOfDay 等
+// ===========================================================================
+
+let isFocusing = false;
+let focusState = { sessionId: null, deadline: 0, totalMs: 0, timer: null, task: '', taskId: null };
+let selectedTaskId = null;
+
+const TOTAL_DASH = 565.48;   // 2πr，r=90
+
+// ===========================================================================
+// 启动
+// ===========================================================================
+document.addEventListener('DOMContentLoaded', () => {
+    Store.load();
+
+    // 视觉层先起：它要往 body 上写 data-phase / data-glass / data-motion，
+    // 这些属性决定第一帧长什么样。晚一步就会看见颜色"跳"一下。
+    initAtmosphere();
+
+    renderAll();
+    syncSettingsUI();
+    bindSettingsAutoSave();   // 设置页没有保存按钮，改一项存一项
+    loadWallpaper();          // 上次选的背景图从 userData 读回来
+    initTTS();          // 必须在 syncSettingsUI 之后：它会灰掉不可用的语音开关
+    applyTheme();
+    initMicroInteractions();
+    restoreSoundPreference();
+    syncPaperModeUI();
+    initSiteAi();
+    bindDigestDnd();     // 长文速读的文件拖拽
+    startUptimeTicker();
+    startDayRolloverWatch();
+    startSedentaryWatch();
+
+    // 原来这里挂了 window.blur → 语音喊「检测到离开专注页面」。
+    // 2026-11-20 删掉：切到 Word 写笔记、打开文件框导音频、最小化应用
+    // 全都会触发它，而这三件事都不该被指责。
+    // 现在统一由 Monitor 按「前台到底是什么」判定，真的去了娱乐/社交才提醒。
+
+    // 用户回到窗口 → 停掉任务栏闪烁。主进程那边 focus 时也会停一次，
+    // 这条是渲染层的第二道，最小化还原这条路径上主进程偶尔收不到 focus
+    window.addEventListener('focus', () => {
+        if (window.host && window.host.setFlash) window.host.setFlash(false).catch(() => { });
+    });
+
+    const chatInput = document.getElementById('chat-input');
+    if (chatInput) chatInput.addEventListener('keypress', (e) => { if (e.key === 'Enter') sendChat(); });
+
+    const taskInput = document.getElementById('task-input');
+    if (taskInput) taskInput.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') { addTaskFromInput(); }
+    });
+
+    checkStayUpLate();
+    showDailyQuote();
+    renderPromptStyleOptions();   // 五档风格的文案与当前选中项
+    setupHost();                  // 快捷键、系统主题、自启状态
+
+    // 上手清单：先问一次 Key 状态（异步），再挂折叠事件。
+    // 用户收起它算一个决定，要记住——下次打开别又弹出来
+    refreshSetupAi(true);
+    const setupCard = document.getElementById('setup-card');
+    if (setupCard) {
+        setupCard.addEventListener('toggle', () => {
+            if (setupAutoToggle) return;
+            Store.settings.setupCollapsed = !setupCard.open;
+            Store.save();
+        });
+    }
+    // AI 面板里保存了 Key → 清单的勾要立刻跟上。面板是异步 IPC，
+    // 等它落盘再问，所以延后半秒
+    document.addEventListener('click', (e) => {
+        const t = e.target;
+        if (t && t.id === 'ai-btn-save') setTimeout(() => refreshSetupAi(true), 600);
+    });
+});
+
+function renderAll() {
+    renderDailyStats();
+    renderGoalProgress();
+    renderBillingDiary();
+    renderTop3();
+    renderBestHours();
+    renderWeekReport();
+    renderCalendar();
+    renderTaskTree();
+    renderTodayPlan();
+    renderGrowth();
+    renderSetup();
+    syncDistractButtons();
+    // 语录本身一天固定，但它下面那行「这周几天、多少分钟」要跟着新记录变。
+    // 只在启动和跨天时调，就会变成「刚坐完 45 分钟，这周的数据还是上一场之前的」
+    showDailyQuote();
+    renderReviews();
+    renderDistractionLog();
+    renderTimetable();
+    renderAnnual();
+    renderPlanWarn();
+    renderDailyBrief();
+    renderAbortInsight();
+    if (window.Charts) {
+        Charts.renderAll();
+        // 图和算式必须一起刷新。口径由 Charts.radarDetail() 给，
+        // 这里不再算一遍——两份算法迟早会算出两个数
+        renderRadarExplain(window.Charts && Charts.radarDetail ? Charts.radarDetail() : null);
+    }
+}
+
+// 五维画像下面那五行「怎么算的」。图上只有 17 和 0 两个数字，
+// 不写出来，用户没法判断这是"算法坏了"还是"我确实没做到"
+function renderRadarExplain(detail) {
+    const box = document.getElementById('radar-explain');
+    if (!box) return;
+    const list = Array.isArray(detail) ? detail
+        : (window.Charts && typeof Charts.radarDetail === 'function' ? Charts.radarDetail() : []);
+    if (!list.length) { box.textContent = ''; return; }
+
+    // 第 22 轮：五个维度统一到近 7 天，标题不再要用户「别横着比」。
+    // 不满 7 天只在开头说一次——每行都挂「（不足 7 天）」的话，
+    // 五行各折一行，比不写还乱
+    const win = String(list[0].window || '近 7 天');
+    const m = win.match(/^近 (\d+) 天$/);
+    const partial = m && Number(m[1]) < 7;
+
+    box.innerHTML = '<p class="radar-explain-head">这五个数怎么来的（都看' + win + '）</p>'
+        + (partial
+            ? '<p class="radar-explain-note">还没攒满 7 天，先按实际用的 ' + m[1]
+                + ' 天算。攒满之后自动换成近 7 天，分数会跟着变，不是坏了。</p>'
+            : '')
+        + list.map((d) => '<div class="radar-row">'
+            + '<span class="radar-row-name">' + d.name + '</span>'
+            + '<span class="radar-row-score">' + d.v + '</span>'
+            + '<span class="radar-row-rule">' + d.rule + '</span>'
+            + '<span class="radar-row-calc">' + d.calc + ' · ' + d.window + '</span>'
+            + '</div>').join('');
+}
+
+// ===========================================================================
+// 上手三步
+//
+// 为什么要有：新装打开是一张空看板、一句「点圆盘开始」。三件该配的事
+// （Key、扩展、课表）分散在三个页面，其中两件是可选的，没人告诉他不配会怎样，
+// 结果要么一项都不配（AI 功能全灰着，以为软件坏了），要么被吓退。
+//
+// 三条原则：
+//   1. 说清"不配也能用"——这是事实，不是安慰话。没 Key 时所有统计都是本地算的
+//   2. 不挡路——<details> 折叠，收起状态记进设置，三项齐了自己消失
+//   3. 状态必须真检测，不能靠"点过按钮"记一个勾。用户可能在别处配好了 Key
+// ===========================================================================
+
+// null = 还没问到。三态很重要：把"没问"和"没有"混成一个 false，
+// 已配 Key 的老用户会先看到「0/3」，一秒后跳成「1/3」，像闪了一下
+let aiHasKey = null;
+let aiKeyAskedAt = 0;
+let setupAutoToggle = false;   // 由代码设置 open 时不写回设置
+let setupOpenApplied = false;  // 展开/收起只在第一轮定一次，之后听用户的
+
+const SETUP_ITEMS = [
+    {
+        key: 'ai',
+        title: '填一个大模型 Key',
+        why: '拆解、预估时长、长文速读、先生聊天要用。不填也能用：计时、分心记录、看板、课程表全是本地算的，一个请求都不发。',
+        btn: '去填 Key',
+        act: 'setupGoAi()',
+    },
+    {
+        key: 'ext',
+        title: '装浏览器扩展（可选）',
+        why: '桌面端本来就读窗口标题：B站、知乎、抖音不装扩展也认得出来。装扩展补的是标题里不带站名的站点（教务系统这类）和精确域名。',
+        btn: '打开扩展文件夹',
+        act: 'setupGoExt()',
+    },
+    {
+        key: 'tt',
+        title: '填一张课表',
+        why: '用来算每周进度、提示上课时段冲突。不填不影响计时和统计。',
+        btn: '去填课表',
+        act: 'setupGoTimetable()',
+    },
+];
+
+function setupState() {
+    const courses = (Store.ttCourses && Store.ttCourses().length) || 0;
+    return {
+        ai: aiHasKey === true,
+        ext: Store.settings.extSeen === true,
+        tt: courses > 0,
+    };
+}
+
+function renderSetup() {
+    const card = document.getElementById('setup-card');
+    if (!card) return;
+
+    // Key 状态还没问回来时先不画：宁可晚 200 毫秒出现，也不让数字先跳一下
+    if (aiHasKey === null) { card.style.display = 'none'; return; }
+
+    const st = setupState();
+    const total = SETUP_ITEMS.length;
+    const done = SETUP_ITEMS.filter((it) => st[it.key]).length;
+
+    if (done >= total) { card.style.display = 'none'; return; }
+    card.style.display = '';
+
+    const countEl = document.getElementById('setup-count');
+    if (countEl) countEl.textContent = `${done} / ${total}`;
+
+    const left = SETUP_ITEMS.filter((it) => !st[it.key]).map((it) => it.title.replace(/（可选）/, ''));
+    const subEl = document.getElementById('setup-sub');
+    if (subEl) subEl.textContent = `还差：${left.join('、')}`;
+
+    const list = document.getElementById('setup-list');
+    if (list) {
+        list.innerHTML = SETUP_ITEMS.map((it) => {
+            const ok = st[it.key];
+            return `<li class="setup-item${ok ? ' is-done' : ''}">
+                <span class="setup-mark" aria-hidden="true">${ok ? '✓' : '○'}</span>
+                <div class="setup-text">
+                    <b>${it.title}</b>
+                    <p>${it.why}</p>
+                </div>
+                ${ok ? '<span class="setup-done-tag">已完成</span>'
+                    : `<button class="mini-btn" onclick="${it.act}">${it.btn}</button>`}
+            </li>`;
+        }).join('');
+    }
+
+    // 有历史记录的老用户默认收起：他们已经知道怎么用，清单只在需要时展开。
+    //
+    // 只在这里设一次。每次 renderAll 都设的话，老用户手点展开、下一轮重绘
+    // 就被"默认收起"顶回去——一个点了会自己关上的折叠块，比不能点更糟
+    if (!setupOpenApplied) {
+        setupOpenApplied = true;
+        const wantOpen = !Store.settings.setupCollapsed && Store.data.sessions.length === 0;
+        if (card.open !== wantOpen) {
+            setupAutoToggle = true;
+            card.open = wantOpen;
+            setTimeout(() => { setupAutoToggle = false; }, 0);
+        }
+    }
+}
+
+/** 问一次主进程「配没配 Key」。默认 5 秒内不重复问 */
+function refreshSetupAi(force) {
+    if (!window.ai || typeof window.ai.status !== 'function') {
+        if (aiHasKey !== false) { aiHasKey = false; renderSetup(); }
+        return;
+    }
+    const now = Date.now();
+    if (!force && now - aiKeyAskedAt < 5000) return;
+    aiKeyAskedAt = now;
+
+    window.ai.status().then((s) => {
+        const has = Boolean(s && s.hasKey);
+        if (has === aiHasKey) return;
+        aiHasKey = has;
+        renderSetup();
+    }).catch(() => {
+        if (aiHasKey === null) { aiHasKey = false; renderSetup(); }
+    });
+}
+
+function setupGoAi() {
+    const fab = document.getElementById('ai-fab');
+    const panel = document.getElementById('ai-panel');
+    // 已经展开就别再点：fab 是 toggle，会把面板关掉
+    if (fab && panel && !panel.classList.contains('show')) fab.click();
+    setTimeout(() => {
+        const k = document.getElementById('ai-key-input');
+        if (k) k.focus();
+    }, 120);
+}
+
+function setupGoExt() {
+    const nav = [...document.querySelectorAll('.nav-btn')]
+        .find((b) => (b.getAttribute('onclick') || '').includes('tab-module2'));
+    switchTab('tab-module2', nav);
+    // 这一页有两个折叠块（边界说明、安装步骤）。按标题找，不按顺序取第一条——
+    // 以后谁在前面插一个说明，按顺序取就会打开错的那一块
+    const d = [...document.querySelectorAll('#tab-module2 details')]
+        .find((x) => /开发者模式/.test(x.textContent));
+    if (d) d.open = true;
+    setTimeout(() => { if (d) d.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 100);
+}
+
+function setupGoTimetable() {
+    const nav = [...document.querySelectorAll('.nav-btn')]
+        .find((b) => (b.getAttribute('onclick') || '').includes('tab-timetable'));
+    switchTab('tab-timetable', nav);
+    setTimeout(() => {
+        const input = document.getElementById('tt-name');
+        if (input) { input.scrollIntoView({ block: 'center', behavior: 'smooth' }); input.focus(); }
+    }, 120);
+}
+
+/** 扩展上报过一条就记下来——主进程只留当天的记录，不能靠 recent() 是否为空判断 */
+function markExtSeen() {
+    if (Store.settings.extSeen) return;
+    Store.settings.extSeen = true;
+    Store.save();
+    renderSetup();
+}
+
+// ===========================================================================
+// 「记一次分心」只在专注中可点
+//
+// 原来点了会弹「只在专注中记录分心」，等于先让人点、再教育他。
+// 置灰比弹窗诚实，但必须说明为什么灰——一个不说话的灰按钮
+// 和坏掉的按钮长得一样，所以 title 和下面那行小字都写清楚
+// ===========================================================================
+function syncDistractButtons() {
+    document.querySelectorAll('.js-distract').forEach((b) => {
+        b.disabled = !isFocusing;
+        b.title = isFocusing
+            ? '手动记一次分心（自动识别不准、或者你想主动记下来的时候用）'
+            : '专注中才能记：现在没在计时，记下来也对不上任何一场';
+    });
+    const hint = document.getElementById('distract-hint');
+    if (hint) hint.style.display = isFocusing ? 'none' : '';
+}
+
+function startUptimeTicker() {
+    // 专注过程中让"今日已专注"跟着走。1 秒一次没必要：显示的是分钟，
+    // 一分钟才变一次，中间那 59 次刷新只是白白重算一遍统计
+    setInterval(() => {
+        if (!isFocusing) return;
+        renderDailyStats();
+        renderGoalProgress();
+    }, 5000);
+}
+
+// ---------------------------------------------------------------------------
+// 跨天
+//
+// 这软件是长期开着的——学完不关电脑是常态。原来没有任何跨天检测，
+// 过了零点界面还停在昨天：今日已专注、分心记录、打卡日历、"今日一句"
+// 全是旧的，用户以为今天已经学了两小时。每 30 秒看一眼日期，变了才重绘。
+// ---------------------------------------------------------------------------
+let renderedDay = null;
+
+/** 日期变了就重绘。返回 true 表示这一天确实翻页了。 */
+function checkDayRollover() {
+    const now = Store.todayKey();
+    if (now === renderedDay) return false;
+    renderedDay = now;
+    renderAll();
+    if (typeof showDailyQuote === 'function') showDailyQuote();
+    return true;
+}
+
+function startDayRolloverWatch() {
+    renderedDay = Store.todayKey();
+    setInterval(() => {
+        checkDayRollover();
+        // 和跨天共用这一个心跳：熬夜提醒需要「跨过 23:00 也能弹」，
+        // 它自己的去重靠 settings.stayupDay，多调几次是安全的
+        checkStayUpLate();
+        // Key 是在主进程存的，用户在别处（重装、导入配置）改了这边看不到。
+        // 这个心跳顺带问一次，内部有 5 秒节流，不会真的一直发 IPC
+        refreshSetupAi();
+    }, 30000);
+}
+
+/**
+ * 这次专注已经过去的完整分钟数。
+ * 会话要等结束才写进 sessions，所以进行中的那一场在 statsOfDay 里永远是 0 分钟——
+ * 不单独算这一笔，专注 20 分钟时看板仍然显示 0，看起来像没记上。
+ */
+function liveFocusMinutes() {
+    if (!isFocusing || !focusState.totalMs || !focusState.deadline) return 0;
+    const startedAt = focusState.deadline - focusState.totalMs;
+    return Math.max(0, Math.floor((Date.now() - startedAt) / 60000));
+}
+
+// ===========================================================================
+// 通用 UI
+// ===========================================================================
+// ===========================================================================
+// 宿主能力接线（快捷键 / 系统主题 / 电源 / 自启）
+// ===========================================================================
+// 版本与数据目录。拿不到就说拿不到，不留「正在读取…」那种假装在等的话
+function loadAbout() {
+    const el = document.getElementById('about-line');
+    if (!el) return;
+    if (!window.host || !window.host.about) { el.textContent = '版本信息要在打包版里看。'; return; }
+
+    window.host.about().then((a) => {
+        if (!a || !a.userData) { el.textContent = '没读到版本信息。'; return; }
+        el.textContent = `版本 ${a.version}${a.packaged ? '' : '（开发版）'}｜数据目录：${a.userData}`;
+    }).catch(() => { el.textContent = '没读到版本信息。'; });
+}
+
+function openDataDir() {
+    if (!window.host || !window.host.openDataDir) return;
+    window.host.openDataDir().then((r) => {
+        if (r && r.ok === false) showModal('打不开数据目录', `<p>${escapeHTML(r.message || '系统没让打开')}</p>
+            <p style="font-size:13px;color:#666;margin-top:8px;">自己找：设置页上面那行「数据目录」就是完整路径。</p>`);
+    }).catch(() => { });
+}
+
+function setupHost() {
+    // 放在守卫之前：没有 host（浏览器里预览）时它自己会写「要在打包版里看」，
+    // 否则那行字会永远停在「正在读取版本信息…」
+    loadAbout();
+
+    const h = window.host;
+    if (!h) return;   // 浏览器里预览时没有这一层，不该报错
+
+    if (h.onHotkeyFocus) h.onHotkeyFocus(onHotkeyFocus);
+    if (h.onHotkeyBreak) h.onHotkeyBreak(onHotkeyBreak);
+
+    // 托盘里的「开始 / 暂停 / 继续」和快捷键走同一条逻辑：
+    // 没在入定就开一场（会弹确认框选时长），在入定就暂停或继续
+    if (h.onTrayToggle) h.onTrayToggle(onHotkeyFocus);
+    // 托盘里直接结束本场，不再弹 confirm——点那个菜单项本身就是明确意思。
+    // 结束会记成「中断」，和界面上的「提前结束」同一条路径
+    if (h.onTrayEnd) h.onTrayEnd(onTrayEndFocus);
+
+    // 注册失败要说出来。Ctrl+Alt+F 和不少输入法/截图工具冲突，
+    // 静默失败的结果是用户按了几次没反应，以为功能没做
+    if (h.shortcutStatus) {
+        h.shortcutStatus().then((st) => {
+            const hint = document.getElementById('hotkey-hint');
+            if (!hint) return;
+            const okF = !!(st && st.focus);
+            const okB = !!(st && st.break);
+            if (okF && okB) {
+                hint.textContent = '全局快捷键：Ctrl+Alt+F 开始 / 暂停，Ctrl+Alt+B 开始休息。在别的窗口里也能按。';
+            } else {
+                const bad = [!okF ? 'Ctrl+Alt+F' : '', !okB ? 'Ctrl+Alt+B' : ''].filter(Boolean).join('、');
+                hint.textContent = `${bad} 被其他程序占用了，这一组键暂时无效。其余功能不受影响。`;
+            }
+            hint.style.color = (okF && okB) ? 'var(--ink-3)' : '#c84b31';
+        }).catch(() => { });
+    }
+
+    // 系统深浅色：只在「跟随系统」档生效，其余档不动
+    const onSys = (st) => {
+        systemDark = !!(st && st.dark);
+        if (dayNightMode() !== 'system') return;
+        applyTheme();
+        if (window.Charts) Charts.renderAll();
+    };
+    if (h.systemTheme) h.systemTheme().then(onSys).catch(() => { });
+    if (h.onSystemTheme) h.onSystemTheme(onSys);
+
+    // 拔电源：一天只提醒一次，不重复喊
+    if (h.onBattery) {
+        h.onBattery(() => {
+            if (Store.settings.batteryWarn === false) return;
+            if (Store.settings.batteryNotified === Store.todayKey()) return;
+            Store.settings.batteryNotified = Store.todayKey();
+            Store.save();
+            speak('已切换到电池供电，注意省电。');
+        });
+    }
+
+    // 自启状态以系统注册表为准，不以设置里的字段为准
+    if (h.autostartStatus) {
+        h.autostartStatus().then((r) => {
+            const el = document.getElementById('set-autostart');
+            if (!el) return;
+            if (r && r.ok) {
+                el.checked = !!r.enabled;
+            } else if (r && r.reason === 'dev') {
+                el.checked = false;
+                el.disabled = true;
+                const tip = el.parentElement;
+                if (tip) tip.title = '开发模式下不写系统注册表，打包成 exe 后才生效';
+            }
+        }).catch(() => { });
+    }
+
+    if (h.setContentProtection && Store.settings.contentProtect) h.setContentProtection(true);
+}
+
+function onHotkeyFocus() {
+    if (isFocusing) togglePause();
+    else startPomodoro();
+}
+
+function onHotkeyBreak() {
+    if (isFocusing) return;         // 专注中按 B 不该把这一场打断
+    startBreak(Store.settings.breakMin || 5);
+}
+
+/** 托盘里点了「结束本场入定」。已经是中断路径，不再问一次 */
+function onTrayEndFocus() {
+    if (!isFocusing) return;
+    finishPomodoro(true);
+}
+
+// ---------------------------------------------------------------------------
+// 托盘状态同步
+//
+// 主进程不知道这一场还剩多久（计时在页面里），菜单和 tooltip 上的文字
+// 全靠这里报。不报的话托盘永远写着「未开始入定」，用户会以为计时停了。
+//
+// 4 秒一次足够：托盘菜单要弹出来才渲染，tooltip 也没人盯着看秒数。
+// 每秒都发一次 IPC 是纯浪费
+// ---------------------------------------------------------------------------
+let lastFocusReport = 0;
+
+function reportFocusState(force) {
+    const h = window.host;
+    if (!h || typeof h.setFocusState !== 'function') return;
+
+    const now = Date.now();
+    if (!force && now - lastFocusReport < 4000) return;
+    lastFocusReport = now;
+
+    let left = '';
+    if (isFocusing && focusState) {
+        const ms = focusState.paused
+            ? focusState.remainMs
+            : Math.max(0, focusState.deadline - Date.now());
+        left = `${Math.floor(ms / 60000)}:${pad(Math.floor((ms % 60000) / 1000))}`;
+    }
+
+    h.setFocusState({
+        focusing: !!isFocusing,
+        paused: !!(focusState && focusState.paused),
+        task: (focusState && focusState.task) || '',
+        left,
+    }).catch(() => { });
+}
+
+/**
+ * 告诉主进程「现在要不要收扩展上报」。
+ *
+ * 只在真正入定时开。暂停也关——暂停的语义是「这一场不算」，
+ * 那段时间你在浏览器里干什么，既不计分心也不该被记下来。
+ */
+function syncWebWatch(on) {
+    if (window.webSentinel && typeof window.webSentinel.setFocus === 'function') {
+        window.webSentinel.setFocus(!!on).catch(() => { });
+    }
+}
+
+// 沉浸模式：只留番茄钟。答辩现场第一眼看的往往是这一屏，
+// 但它必须能退出去——退出按钮固定在右上角，Esc 也能退
+function toggleImmersive(force) {
+    const on = typeof force === 'boolean'
+        ? force
+        : !document.body.classList.contains('is-immersive');
+
+    document.body.classList.toggle('is-immersive', on);
+    const btn = document.getElementById('immersive-exit');
+    if (btn) btn.style.display = on ? 'block' : 'none';
+
+    // 沉浸时不保证当前就在模块一，先切过去，否则整页会是空白
+    if (on) {
+        const nav = [...document.querySelectorAll('.nav-btn')].find((b) =>
+            (b.getAttribute('onclick') || '').includes('tab-module1'));
+        switchTab('tab-module1', nav);
+    } else if (window.Charts) {
+        // 退出后图表容器才重新有尺寸，补一次重绘，不然会是空白块
+        Charts.renderAll();
+    }
+}
+
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && document.body.classList.contains('is-immersive')) {
+        toggleImmersive(false);
+    }
+});
+
+function switchTab(tabId, btn) {
+    document.querySelectorAll('.tab-pane').forEach((el) => el.classList.remove('active'));
+    document.querySelectorAll('.nav-btn').forEach((el) => el.classList.remove('active'));
+    const pane = document.getElementById(tabId);
+    if (pane) pane.classList.add('active');
+    if (btn) btn.classList.add('active');
+
+    // 图表在隐藏容器里初始化会得到 0 宽度，切回来必须重算
+    if (window.Charts) setTimeout(Charts.resizeAll, 60);
+}
+
+function showModal(title, body) {
+    document.getElementById('modal-title').innerText = title;
+    document.getElementById('modal-body').innerHTML = body;
+    document.getElementById('global-modal').style.display = 'flex';
+}
+function closeModal() { document.getElementById('global-modal').style.display = 'none'; }
+
+/** 从看板的空状态跳到番茄钟。空状态那句「去做一次专注」点了要真的能去 */
+function goFocus() {
+    const btn = document.querySelectorAll('.nav-btn')[0];
+    switchTab('tab-module1', btn);
+    setTimeout(() => {
+        const w = document.querySelector('.focus-wrapper');
+        if (w) w.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 120);
+}
+
+// ===========================================================================
+// 语音播报可用性（缺口清单第 5 条）
+//
+// speechSynthesis 调的是系统语音包。精简版 Windows / Ghost 系统常常没有中文
+// 语音，speak() 不报错、也不出声，用户只会觉得"勾了但没反应"。
+// 启动时探测一次，没有中文语音就把开关灰掉并写明原因。
+// ===========================================================================
+const tts = { checked: false, available: false };
+
+function initTTS() {
+    if (!('speechSynthesis' in window)) { finishTTS(false); return; }
+
+    // 关键：getVoices() 第一次调用经常返回空数组（系统还没把列表吐出来）。
+    // 所以"没找到中文语音"不能立刻下结论，要重试几次；一旦找到就立刻转为可用。
+    let tries = 0;
+    const evaluate = () => {
+        if (tts.checked) return;
+        let voices = [];
+        try { voices = window.speechSynthesis.getVoices() || []; } catch (_) { }
+        if (voices.some((v) => /^zh/i.test(String(v.lang || '')))) {
+            finishTTS(true);
+            return;
+        }
+        tries += 1;
+        if (tries >= 8) finishTTS(false);   // 约 2.4 秒仍没有中文语音，判定不可用
+    };
+
+    evaluate();
+    if (!tts.checked) {
+        try { window.speechSynthesis.addEventListener('voiceschanged', evaluate); } catch (_) { }
+        const timer = setInterval(() => {
+            if (tts.checked) { clearInterval(timer); return; }
+            evaluate();
+        }, 300);
+        setTimeout(() => clearInterval(timer), 2600);
+    }
+}
+
+function finishTTS(ok) {
+    if (tts.checked) return;    // 已经有结论，不再翻案
+    tts.checked = true;
+    tts.available = ok;
+    if (ok) return;
+
+    const box = document.getElementById('set-tts');
+    if (!box) return;
+    box.checked = false;
+    box.disabled = true;
+    Store.settings.ttsWarn = false;
+    Store.save();
+
+    const label = box.closest('label');
+    if (label && !label.querySelector('.tts-hint')) {
+        label.style.opacity = '0.6';
+        label.style.cursor = 'not-allowed';
+        const hint = document.createElement('span');
+        hint.className = 'tts-hint';
+        hint.style.cssText = 'font-size:12px;color:#c84b31;margin-left:4px;';
+        hint.textContent = '（本机没有中文语音包，此项不可用）';
+        label.appendChild(hint);
+    }
+}
+
+function speak(text) {
+    // 探测过且确认没有中文语音，就别假装在说话
+    if (tts.checked && !tts.available) return;
+    if (!('speechSynthesis' in window)) return;
+    try {
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = 'zh-CN';
+        u.rate = 1.05;
+        window.speechSynthesis.speak(u);
+    } catch (_) { }
+}
+
+function pad(n) { return String(n).padStart(2, '0'); }
+
+// ===========================================================================
+// 番茄钟（真实计时 + 真实监控）
+// ===========================================================================
+
+/**
+ * 启动一次专注
+ * @param {HTMLElement} [element] 圆盘，兼容原来的 onclick="startPomodoro(this)"
+ */
+// 本次要用的时长。放在模块级，是因为确认框里的胶囊按钮点一下只是改它，
+// 真正开始要等用户点「确认入定」——中间隔着一次用户操作，不能提前写进设置。
+let pendingMinutes = 25;
+
+/**
+ * 按历史完成率给一个时长建议。
+ * 少于 10 条记录不给——样本太小时建议等于瞎猜，还会让人以为软件在乱指挥。
+ */
+function suggestFocusMinutes() {
+    const recent = Store.data.sessions.filter((s) => s.plannedMin > 0).slice(-20);
+    if (recent.length < 10) return null;
+
+    const done = recent.filter((s) => !s.aborted);
+    const rate = done.length / recent.length;
+    const avgPlanned = Math.round(
+        recent.reduce((a, s) => a + (s.plannedMin || 25), 0) / recent.length
+    );
+
+    if (rate < 0.6) {
+        const min = Math.max(10, Math.min(20, avgPlanned - 5));
+        return { min, why: `最近 ${recent.length} 场完成率只有 ${Math.round(rate * 100)}%，25 分钟对现在的你是硬撑` };
+    }
+    if (rate > 0.85 && avgPlanned <= 25) {
+        return { min: 45, why: `最近 ${recent.length} 场完成率 ${Math.round(rate * 100)}%，还有余力往上加` };
+    }
+    return null;
+}
+
+function startPomodoro(element, opts) {
+    if (isFocusing) {
+        // 正在专注时再点一次 = 主动中断
+        if (confirm('正在专注中。要提前结束吗？本次会计为「中断」，不计入连续打卡。')) {
+            finishPomodoro(true);
+        }
+        return;
+    }
+
+    opts = opts || {};
+    const cfg = Store.settings;
+
+    // 目标：显式传进来的任务 > 任务树里选中的 > 输入框里的字 > 兜底
+    const taskId = opts.taskId || selectedTaskId || null;
+    const taskObj = taskId ? Store.data.tasks.find((t) => t.id === taskId) : null;
+    const taskInput = document.getElementById('task-input');
+    const taskName = (taskObj && taskObj.title)
+        || (taskInput && taskInput.value.trim())
+        || '静心修习';
+
+    // 时长优先级：调用方指定 > 任务自己的预估 > 上次手动选的 > 设置里的默认 > 25。
+    // 「上次手动选的」是 11-22 加的：设置里那个数字只在从没手动选过时才算数，
+    // 否则用户每次都点 45、设置里还写着 25，两处数字打架
+    const base = Number(opts.minutes)
+        || (taskObj && taskObj.estMin)
+        || cfg.lastFocusMin
+        || cfg.focusMin
+        || 25;
+    pendingMinutes = Math.max(5, Math.min(120, Math.round(base)));
+
+    const chips = [15, 25, 45, 60, 90];
+    if (chips.indexOf(pendingMinutes) === -1) chips.push(pendingMinutes);
+    chips.sort((a, b) => a - b);
+
+    const suggest = suggestFocusMinutes();
+    const suggestHTML = suggest
+        ? `<p style="font-size:12px;color:#c84b31;margin:10px 0 0;line-height:1.8;">
+              建议 <b>${suggest.min}</b> 分钟：${suggest.why}。
+              <button class="mini-btn" style="margin-left:6px;height:24px;padding:0 8px;"
+                  onclick="pickDuration(${suggest.min})">用 ${suggest.min}</button>
+           </p>`
+        : '';
+
+    showModal('入定前确认', `
+        <p style="margin-bottom:6px;">时长</p>
+        <div class="dur-row" id="dur-row">
+            ${chips.map((m) => `<button type="button" class="mini-btn dur-chip${m === pendingMinutes ? ' active' : ''}"
+                data-min="${m}" onclick="pickDuration(${m}, this)">${m}</button>`).join('')}
+            <input type="number" id="dur-custom" class="dur-custom" min="5" max="120" placeholder="自定义"
+                   oninput="onDurationCustom(this)">
+        </div>
+        ${suggestHTML}
+        <p style="margin:14px 0 10px;">本次将专注 <b id="dur-preview">${pendingMinutes}</b> 分钟<br>目标：<b>${escapeHTML(taskName)}</b></p>
+        <label style="display:flex;gap:8px;align-items:center;font-size:13px;color:#666;">
+            <input type="checkbox" id="commit-check-tmp"> 我已确认这是此刻最该做的事
+        </label>
+        <p style="font-size:12px;color:#999;margin-top:12px;">确认后开始计时。中途切屏会被真实记录，结束时写进复盘。</p>
+    `);
+    const body = document.getElementById('modal-body');
+    const btn = document.createElement('button');
+    btn.className = 'btn-red';
+    btn.textContent = '确认入定';
+    btn.style.marginLeft = '10px';
+    btn.onclick = () => {
+        const tmp = document.getElementById('commit-check-tmp');
+        if (!tmp || !tmp.checked) { if (tmp) tmp.focus(); return; }
+        closeModal();
+        reallyStart(pendingMinutes, taskName, taskId);
+    };
+    body.appendChild(btn);
+}
+
+/** 点时长胶囊：只改待定值和预览，不动设置 */
+function pickDuration(m, el) {
+    pendingMinutes = Math.max(5, Math.min(120, Math.round(Number(m) || 25)));
+    document.querySelectorAll('.dur-chip').forEach((b) => b.classList.remove('active'));
+    if (el) el.classList.add('active');
+    const custom = document.getElementById('dur-custom');
+    if (custom) custom.value = '';
+    const prev = document.getElementById('dur-preview');
+    if (prev) prev.textContent = pendingMinutes;
+}
+
+/** 自定义输入框：边打边同步预览，离开时把胶囊的选中态清掉 */
+function onDurationCustom(el) {
+    const v = parseInt(el.value, 10);
+    if (!Number.isFinite(v)) return;
+    pendingMinutes = Math.max(5, Math.min(120, v));
+    document.querySelectorAll('.dur-chip').forEach((b) => b.classList.remove('active'));
+    const prev = document.getElementById('dur-preview');
+    if (prev) prev.textContent = pendingMinutes;
+}
+
+function reallyStart(minutes, taskName, taskId) {
+    const sid = taskId || selectedTaskId || null;
+    const session = Store.startSession({
+        taskId: sid,
+        task: taskName,
+        plannedMin: minutes,
+    });
+
+    // 记住这次选的时长，下次点圆盘直接用它。
+    // 不这么做的话，用户每次都要在确认框里重新点一遍 45，而设置页那个
+    // 「单次专注时长」看着像个入口、实际只在第一次生效——两处对不上
+    Store.settings.lastFocusMin = Math.max(5, Math.min(120, Math.round(minutes)));
+
+    isFocusing = true;
+    focusState = {
+        sessionId: session.id,
+        totalMs: minutes * 60 * 1000,
+        deadline: Date.now() + minutes * 60 * 1000,
+        timer: null,
+        task: taskName,
+        taskId: sid,
+        paused: false,
+        pausedAt: 0,
+        remainMs: 0,
+    };
+
+    Store.data.commitments.push({
+        id: Store.uid(),
+        sessionId: session.id,
+        task: taskName,
+        minutes,
+        at: new Date().toISOString(),
+    });
+    Store.save();
+
+    // 真实监控启动
+    // 纸面模式：先按上次的选择同步到界面和判定器，再开监控
+    applyPaperMode(Store.settings.paperMode);
+    Monitor.start(session.id, { onEvent: onFocusDistraction });
+
+    // 从这一刻起才收浏览器扩展的上报。没开始入定时不记录任何网址——
+    // 装一次扩展不等于授权它全天记录你上过哪些网站（2026-11-25 用户反馈）
+    syncWebWatch(true);
+    reportFocusState(true);
+
+    const text = document.getElementById('focus-time-text');
+    const circle = document.getElementById('focus-progress-circle');
+    if (text) text.innerText = `${minutes}:00`;
+    if (circle) circle.style.strokeDashoffset = 0;
+    setStatus('专注中', '#c84b31');
+
+    // 点上香（第 96-98 项），并进入沉浸模式（第 110 项）
+    if (window.Incense) Incense.lit(true);
+    document.body.classList.add('is-focusing');
+    setFocusActions(true);
+
+    // 钵声 + 环境音律（第 20 项）。这里一定在用户点击的回调链里，
+    // 所以 AudioContext 不会被浏览器的自动播放策略挂起
+    if (window.Sound) {
+        Sound.chime('in');
+        Sound.start();
+    }
+
+    tickFocus();
+    focusState.timer = setInterval(tickFocus, 250);
+
+    // 专注期间别让屏幕睡掉。失败不影响计时——只是会照常熄屏
+    if (window.host && window.host.setAwake) window.host.setAwake(true).catch(() => { });
+}
+
+function tickFocus() {
+    if (!isFocusing) return;
+    if (focusState.paused) return;   // 暂停时画面冻结，不往下烧
+
+    const left = focusState.deadline - Date.now();
+
+    const text = document.getElementById('focus-time-text');
+    const circle = document.getElementById('focus-progress-circle');
+    const minutes = Math.round(focusState.totalMs / 60000);
+
+    if (left <= 0) {
+        finishPomodoro(false);
+        return;
+    }
+
+    const m = Math.floor(left / 60000);
+    const s = Math.floor((left % 60000) / 1000);
+    if (text) text.innerText = `${m}:${pad(s)}`;
+    // 进度环：走完的比例
+    if (circle) circle.style.strokeDashoffset = TOTAL_DASH * (left / focusState.totalMs);
+
+    // 线香随进度往下烧（第 96 项）。250ms 一次，肉眼连续，开销可忽略
+    if (window.Incense) Incense.update(1 - left / focusState.totalMs);
+
+    // 托盘上的剩余时间。内部有 4 秒节流，250ms 一次调用不会真的发 IPC
+    reportFocusState(false);
+}
+
+function finishPomodoro(aborted) {
+    if (!isFocusing) return;
+
+    clearInterval(focusState.timer);
+    focusState.timer = null;
+    isFocusing = false;
+
+    // 算"实际专注了多久"必须扣掉暂停的时间。
+    // 原来用 now - (deadline - totalMs)，一旦暂停过，deadline 被推后过，
+    // 这个差就把暂停的几十分钟也算成了专注。
+    const leftNow = focusState.paused
+        ? focusState.remainMs
+        : Math.max(0, focusState.deadline - Date.now());
+    const elapsedMs = Math.max(0, focusState.totalMs - leftNow);
+    let minutes = aborted
+        ? Math.floor(elapsedMs / 60000)
+        : Math.round(focusState.totalMs / 60000);
+
+    Monitor.stop();
+    // 这一场结束，从此刻起不再收网页上报
+    syncWebWatch(false);
+    reportFocusState(true);
+    // 恢复系统的熄屏策略。放在 Monitor.stop 旁边，结束的每条路径都会走到
+    if (window.host && window.host.setAwake) window.host.setAwake(false).catch(() => { });
+    const recorded = Store.endSession(focusState.sessionId, { minutes, aborted });
+    // 口径可能改了最终值（严苛归零 / 佛系按计划计），弹窗要说记录值，
+    // 不能说自己算的那个数——否则界面和 CSV 对不上
+    if (recorded && typeof recorded.minutes === 'number') minutes = recorded.minutes;
+    focusState.paused = false;
+    setFocusActions(false);
+    resetSitTimer();      // 这一场坐的时间已经够了，久坐从下一段重新算
+
+    // 纸面模式是「这一场在看纸质资料」，不是长期开关：这一场结束就复位。
+    // 不复位的话，下一场在写代码也会静默地只记娱乐/社交，
+    // 报告里还显示「今天很专注」——比误报更难发现（旧注释自己写过这个风险）
+    if (Store.settings.paperMode) { applyPaperMode(false); Store.save(); }
+
+    const text = document.getElementById('focus-time-text');
+    const circle = document.getElementById('focus-progress-circle');
+    if (text) text.innerText = '点击入定';
+    if (circle) circle.style.strokeDashoffset = 0;
+    setStatus('就绪', '#5a5148');
+    clearWarning();
+    syncPaperModeUI();   // 徽标跟着专注状态收起
+
+    // 香灭、退出沉浸、声音淡出（不是硬切成静音，硬切会把耳朵"闪"一下）
+    if (window.Incense) Incense.lit(false);
+    document.body.classList.remove('is-focusing');
+    document.body.classList.remove('is-paused');
+    if (window.Sound) { Sound.stop(); Sound.chime('out'); }
+
+    renderAll();
+
+    if (aborted) {
+        // 中断原因。不选也能关掉——逼着人填表，下一次他就不记中断了。
+        lastAbortedSessionId = focusState.sessionId;
+        // 不足 1 分钟时别写「已记录 0 分钟」：向下取整只剩 0，读起来像 bug。
+        // 直接说明这次不计入，比一个零诚实。
+        // 注意用真实专注时长判断，不能用最终记录值——严苛口径会把 20 分钟归零，
+        // 那时候说「不到 1 分钟」是撒谎
+        const rawMin = Math.floor(elapsedMs / 60000);
+        const brief = rawMin < 1;
+        const mode = Store.settings.mode || 'normal';
+        // 严苛口径下真走了 20 分钟也会被归零，这时候写「记 0 分钟」和第二句
+        // 「不计分钟」自相矛盾，读起来还是像 bug。分开说：真没到一分钟 / 到了但按口径不记
+        const zeroed = !brief && minutes === 0;
+        const modeNote = (!brief && minutes > 0 && mode === 'gentle')
+            ? '（佛系口径：中断也按计划时长计入）'
+            : '';
+        showModal('为什么停下来', `
+            <p>${brief
+                ? '这次不到 1 分钟，不计入统计。'
+                : (zeroed
+                    ? `这次走了 ${rawMin} 分钟，但按严苛口径，中断的这一场不计分钟，也不计入连续打卡。`
+                    : `这次记 <b>${minutes}</b> 分钟，计为中断，不计入连续打卡。${modeNote}`)}</p>
+            <p style="font-size:13px;color:#666;margin:14px 0 10px;">选一个。攒够两周，能看出问题到底在哪。</p>
+            <div class="btn-group">
+                <button type="button" onclick="pickAbortReason('困了')">困了</button>
+                <button type="button" onclick="pickAbortReason('被打断')">被人打断</button>
+                <button type="button" onclick="pickAbortReason('不想做')">不想做这件事</button>
+                <button type="button" onclick="pickAbortReason('计划有变')">计划有变</button>
+            </div>
+            <p style="font-size:12px;color:#999;margin-top:14px;">不选也行，直接点「我知道了」。</p>
+        `);
+    } else {
+        showModal('入定完成', `
+            <p style="font-size:15px;">完成一次 <b>${minutes}</b> 分钟专注：<b>${escapeHTML(focusState.task)}</b></p>
+            <p style="font-size:13px;color:#666;margin-top:10px;">本次分心 <b>${countDistractions(focusState.sessionId)}</b> 次。</p>
+            <p style="font-size:13px;color:#666;margin-top:6px;">连续打卡：<b>${Store.data.streak.days}</b> 天｜累计：<b>${Store.level().total}</b> 分钟</p>
+        `);
+        // 设置里有 breakMin，但一直没有入口——专注完只听到一句"休息一下"，
+        // 然后人就真的休息到天亮了。给一个直接开始的按钮。
+        // 每完成 N 个换成长休息，N 从设置里读，默认 4。
+        const s = Store.settings;
+        const doneToday = Store.sessionsOfDay(Store.todayKey()).filter((x) => !x.aborted).length;
+        const every = Math.max(2, s.longBreakEvery || 4);
+        const isLong = doneToday > 0 && doneToday % every === 0;
+        const restMin = isLong ? (s.longBreakMin || 15) : (s.breakMin || 5);
+
+        const body = document.getElementById('modal-body');
+        if (body) {
+            const restBtn = document.createElement('button');
+            restBtn.className = 'mini-btn';
+            restBtn.textContent = `休息 ${restMin} 分钟`;
+            restBtn.style.marginLeft = '10px';
+            restBtn.onclick = () => startBreak(restMin);
+            body.appendChild(restBtn);
+
+            if (isLong) {
+                const tag = document.createElement('p');
+                tag.style.cssText = 'font-size:12px;color:var(--ink-3);margin-top:10px;';
+                tag.textContent = `今天第 ${doneToday} 个，来个长一点的。`;
+                body.appendChild(tag);
+            }
+        }
+        // 自定义奖励：到了约定的次数，把用户自己写的那句话还给他
+        const reward = checkReward();
+        if (reward) {
+            const body2 = document.getElementById('modal-body');
+            if (body2) {
+                const p = document.createElement('p');
+                p.style.cssText = 'margin-top:14px;padding:10px 12px;border-left:3px solid #c84b31;'
+                    + 'background:rgba(200,75,49,.06);font-size:13px;line-height:1.8;';
+                p.textContent = '奖励解锁：' + reward;
+                body2.appendChild(p);
+            }
+        }
+        speak('入定完成，休息一下。');
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 休息计时
+//
+// 刻意做得很轻：不写 sessions、不进统计、不算打卡。
+// 它只是把「该起来走走」这件事变成一条看得见的倒计时，
+// 免得休息变成刷手机，然后下一轮专注直接从"已经很累"开始。
+// ---------------------------------------------------------------------------
+let breakTimer = null;
+
+function startBreak(minutes) {
+    endBreak();
+    closeModal();
+
+    const total = Math.max(1, Math.round(Number(minutes) || 5)) * 60 * 1000;
+    const until = Date.now() + total;
+
+    const bar = document.createElement('div');
+    bar.id = 'break-bar';
+    bar.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);'
+        + 'z-index:85;display:flex;align-items:center;gap:12px;padding:10px 16px;border-radius:10px;'
+        + 'background:var(--card);border:1px solid var(--line);color:var(--ink-2);'
+        + 'font-size:13px;box-shadow:0 6px 20px rgba(0,0,0,.12);';
+    bar.innerHTML = '<span>休息中，起来走走。</span>'
+        + '<b id="break-left" style="font-variant-numeric:tabular-nums;">--:--</b>'
+        + '<button class="mini-btn" style="height:26px;padding:0 8px;" onclick="endBreak()">结束</button>';
+    document.body.appendChild(bar);
+
+    const paint = () => {
+        const left = Math.max(0, until - Date.now());
+        const m = Math.floor(left / 60000);
+        const s = Math.floor((left % 60000) / 1000);
+        const el = document.getElementById('break-left');
+        if (el) el.textContent = m + ':' + pad(s);
+        if (left <= 0) {
+            endBreak();
+            if (window.Sound) Sound.chime('in');
+            speak('休息结束，可以开始下一轮了。');
+        }
+    };
+    paint();
+    breakTimer = setInterval(paint, 500);
+}
+
+function endBreak() {
+    if (breakTimer) { clearInterval(breakTimer); breakTimer = null; }
+    const bar = document.getElementById('break-bar');
+    if (bar) bar.remove();
+    resetSitTimer();      // 刚休息完，久坐重新计时
+}
+
+// ---------------------------------------------------------------------------
+// 久坐提醒
+//
+// 只在"没在专注、也不在休息"的时候计时。专注时提醒会打断那一场，
+// 而专注结束的休息恰好就是起身的时机——所以那里直接重置。
+// 只弹一条底部提示，不弹模态框：一次没动就卡住屏幕，那是骚扰不是提醒。
+// ---------------------------------------------------------------------------
+let sitStart = Date.now();
+let sitTimer = null;
+// 上一次检查的时刻。用来识别「进程被挂起过」——合盖、休眠、S0 待机时
+// setInterval 不走，醒来后第一个 tick 的间隔会远大于 60 秒；
+// 而 Date.now() 走的是墙钟，中间那几个小时会被算成「一直坐着」，
+// 一睁眼就弹「你已经坐了 480 分钟」
+let sitLastTick = Date.now();
+const SIT_TICK_GAP_MAX = 180000;
+
+function resetSitTimer() {
+    sitStart = Date.now();
+}
+
+/**
+ * 一次久坐判定，不产生任何界面副作用。返回：
+ *   { state: 'slept' }            进程被挂起过，从 0 重算
+ *   { state: 'off' | 'focus' | 'break' }  当前不计时（各自把起点刷成此刻）
+ *   { state: 'wait', mins }       还没到点
+ *   { state: 'tip', mins }        到点，调用方负责弹
+ *
+ * 判定和弹窗分开，是因为两件事的测试成本差很远：判定可以按任意时刻跑，
+ * 弹窗会真的往屏幕上扔东西。分开之后，「睡醒不误报」这类用例才验得了。
+ */
+function sitTick(now) {
+    const gap = now - sitLastTick;
+    sitLastTick = now;
+
+    // 醒来第一件事不该是被告知你坐了 8 小时：重置，且这一轮不判
+    if (gap > SIT_TICK_GAP_MAX) { sitStart = now; return { state: 'slept' }; }
+
+    const s = Store.settings;
+    if (!s.sedentaryWarn) { sitStart = now; return { state: 'off' }; }
+    if (isFocusing) { sitStart = now; return { state: 'focus' }; }
+    if (document.getElementById('break-bar')) { sitStart = now; return { state: 'break' }; }
+
+    const limit = Math.max(20, s.sedentaryMin || 60);
+    const mins = Math.round((now - sitStart) / 60000);
+    if (mins < limit) return { state: 'wait', mins };
+
+    sitStart = now;
+    return { state: 'tip', mins };
+}
+
+function startSedentaryWatch() {
+    if (sitTimer) clearInterval(sitTimer);
+    sitStart = Date.now();
+    sitLastTick = Date.now();
+    sitTimer = setInterval(() => {
+        const r = sitTick(Date.now());
+        if (r.state === 'tip') showSitTip(r.mins);
+    }, 60000);
+}
+
+function showSitTip(mins) {
+    const old = document.getElementById('sit-bar');
+    if (old) old.remove();
+
+    // 窗口收进托盘（点 × 就是收进托盘，不是退出）或最小化时，
+    // 底部条插在一个看不见的窗口里，等于没提醒——而这恰好是最需要它的场景：
+    // 人已经切去别的软件了。那时只有系统通知能落到别的应用上面。
+    // 要不要响：这条带默认提示音。分心提醒静音是因为语音在兜底，
+    // 久坐提醒没有第二通道，静默通知只会躺在通知中心里没人看
+    if (document.visibilityState === 'hidden' && 'Notification' in window) {
+        try {
+            const n = new Notification('起来走两分钟', {
+                body: `已经坐了 ${mins} 分钟。`,
+                icon: 'build/icon.png',
+                tag: 'focus-sit',        // 同一个 tag，几次提醒不会叠成一堆
+            });
+            n.onclick = () => {
+                if (window.host && window.host.focusWindow) window.host.focusWindow().catch(() => { });
+            };
+            return;
+        } catch (e) {
+            // 系统禁了通知就退回底部条，至少窗口打开时能看到
+        }
+    }
+
+    const bar = document.createElement('div');
+    bar.id = 'sit-bar';
+    bar.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);'
+        + 'z-index:84;display:flex;align-items:center;gap:12px;padding:10px 16px;border-radius:10px;'
+        + 'background:var(--card);border:1px solid var(--line);color:var(--ink-2);'
+        + 'font-size:13px;box-shadow:0 6px 20px rgba(0,0,0,.12);max-width:520px;';
+    bar.innerHTML = `<span>已经坐了 ${mins} 分钟。起来走两分钟。</span>`
+        + '<button class="mini-btn" style="height:26px;padding:0 10px;" '
+        + 'onclick="this.parentNode.remove();resetSitTimer();">起来了</button>';
+    document.body.appendChild(bar);
+
+    setTimeout(() => { if (bar.parentNode) bar.remove(); }, 30000);
+}
+
+// 刚中断那一场的 id。用独立变量而不是 focusState.sessionId，
+// 因为下一场开始会把它覆盖，而用户可能过一会儿才点原因。
+let lastAbortedSessionId = null;
+
+function pickAbortReason(reason) {
+    if (lastAbortedSessionId) {
+        Store.setSessionReason(lastAbortedSessionId, reason);
+        lastAbortedSessionId = null;
+    }
+    closeModal();
+    renderAll();
+}
+
+function countDistractions(sessionId) {
+    return Store.data.distractions.filter((d) => d.sessionId === sessionId).length;
+}
+
+// 分心事件的处理，开始和"恢复"两条路径共用同一个回调，
+// 否则暂停一次再继续，监控就哑了。
+function onFocusDistraction(ev) {
+    renderDistractionLog();
+    renderDailyStats();
+
+    // 只有「真的走神」才打扰。切到 Word 写笔记、捧着纸质讲义看、导个音频、
+    // 把应用最小化——这些都记进日志备查，但不弹窗、不闪红、不说话。
+    // 老版本一律弹，用户第一次专注会被弹十几次，结果一定是关掉检测。
+    if (!ev || !ev.counted) return;
+
+    // 提示音：轻度和重度都响。
+    //
+    // 原来只有 heavy 才出声，而 heavy 要等 heavyDistractSec（默认 60 秒），
+    // 而且走的是 speechSynthesis——精简版 Windows 常常没有中文语音包，
+    // 那条通道本来就是哑的。用户实测「有提示、没声音」就是这个组合造成的。
+    // 这首音是本地合成的，不依赖语音包，也不依赖网络
+    if (Store.settings.notifySound !== false && window.Sound && typeof Sound.alert === 'function') {
+        try { Sound.alert(); } catch (e) { /* 没声卡就算了，别的通道还在 */ }
+    }
+
+    const heavy = ev.level === 'heavy';
+    const mins = Math.max(0, Math.round((ev.seconds || 0) / 60));
+
+    // 通道按「用户看不看得见」分工，不是按响不响分工：
+    //   窗口在前台 → 应用内横幅就够，发系统通知反而多余
+    //   窗口在后台 → 用户正在浏览器里刷视频，应用内画什么都看不见，
+    //                只能靠系统通知和任务栏闪烁
+    // 三种通道各自可关，因为它们打扰的程度不同（闪烁最烦，通知最轻）
+    if (!document.hasFocus()) {
+        if (Store.settings.notifyFlash !== false && window.host && window.host.setFlash) {
+            window.host.setFlash(true).catch(() => { });
+        }
+        if (Store.settings.notifyDesktop !== false) {
+            showSystemNotice(ev, heavy);
+        }
+    }
+
+    if (heavy) {
+        if (Store.settings.ttsWarn) {
+            speak(mins >= 1 ? `在别处 ${mins} 分钟了，回来吧。` : '走神了，回来吧。');
+        }
+    }
+    flashWarning(ev.level);
+    showComeback(ev);
+}
+
+// 已经发过系统通知的事件（键 = 事件 id + 级别）。
+// 同一条只打扰一次；升级到重度时再发一次，因为那时人还在别处。
+// 不设上限的话，一场两小时专注能攒出上百个 id，虽然不至于出事，但没必要
+const notifiedEvents = new Set();
+
+/**
+ * 系统通知。Windows 上会进通知中心，切回来还能看到——
+ * 这是「关了声音也不错过」的主要通道。
+ * silent:true 是有意的：声音由语音通道负责，两边都响就成了二重奏。
+ */
+function showSystemNotice(ev, escalated) {
+    if (!('Notification' in window)) return;
+
+    const key = `${ev.id}:${escalated ? 'heavy' : 'light'}`;
+    if (notifiedEvents.has(key)) return;
+    if (notifiedEvents.size > 200) notifiedEvents.clear();
+    notifiedEvents.add(key);
+
+    const secs = Math.round(ev.seconds || 0);
+    const dur = secs >= 60 ? `${Math.round(secs / 60)} 分钟` : `${Math.max(1, secs)} 秒`;
+    const task = focusState.task ? `「${focusState.task}」` : '刚才那件事';
+
+    let body;
+    if (ev.kind === 'idle') {
+        body = `已经 ${dur}没碰电脑。回来先把${task}捡起来，做 5 分钟。`;
+    } else {
+        const where = (ev.app && window.AppRules) ? AppRules.label(ev.app) : '别的地方';
+        // 有具体站点就一起写出来。「在 Edge 待了 6 分钟」和
+        // 「在 Edge · bilibili.com 待了 6 分钟」是两种说服力
+        const at = ev.site ? `${where} · ${ev.site}` : where;
+        body = `在 ${at} 待了 ${dur}。回到${task}，先做 5 分钟就好。`;
+    }
+
+    try {
+        const n = new Notification(escalated ? '还在别处' : '走神了', {
+            body,
+            silent: true,
+            tag: 'focus-distract-' + ev.id,   // 同一个事件换标题而不是叠两条
+            icon: 'build/icon.png',
+        });
+        // 点通知要真的把窗口叫出来。点了没反应的通知，比不发更让人恼火
+        n.onclick = () => {
+            if (window.host && window.host.focusWindow) window.host.focusWindow().catch(() => { });
+            try { window.focus(); } catch (e) { }
+            try { n.close(); } catch (e) { }
+        };
+    } catch (e) {
+        // 系统禁了通知（勿扰模式、组策略）就安静跳过，不影响其他通道
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 暂停 / 继续
+//
+// 原来只有「开始」和「提前结束」两个动作。去接个电话、宿舍来人聊两句，
+// 唯一的出路是记一次中断——数据上留下一条不该有的污点。
+// 暂停期间：不计时、不记分心（人都走了，记了也只是噪音）、灯灭一半。
+// ---------------------------------------------------------------------------
+function togglePause() {
+    if (!isFocusing) return;
+    if (focusState.paused) resumePomodoro(); else pausePomodoro();
+}
+
+function pausePomodoro() {
+    if (!isFocusing || focusState.paused) return;
+    focusState.remainMs = Math.max(0, focusState.deadline - Date.now());
+    focusState.paused = true;
+    focusState.pausedAt = Date.now();
+
+    // 暂停期间不监控：这时候的"切窗"不算分心，是正常离开
+    Monitor.stop();
+    // 暂停也停掉网页采集。暂停的语义是「这一场不算」，那段时间浏览了什么
+    // 既不计分心，也没理由留在记录里
+    syncWebWatch(false);
+    reportFocusState(true);
+
+    const text = document.getElementById('focus-time-text');
+    if (text) text.innerText = '已暂停';
+    const circle = document.getElementById('focus-progress-circle');
+    if (circle) circle.style.strokeDashoffset = TOTAL_DASH * (focusState.remainMs / focusState.totalMs);
+
+    setStatus('已暂停', '#8a8578');
+    document.body.classList.add('is-paused');
+    updatePauseBtn();
+}
+
+function resumePomodoro() {
+    if (!isFocusing || !focusState.paused) return;
+    focusState.deadline = Date.now() + focusState.remainMs;
+    focusState.paused = false;
+    focusState.pausedAt = 0;
+
+    applyPaperMode(Store.settings.paperMode);
+    Monitor.start(focusState.sessionId, { onEvent: onFocusDistraction });
+    syncWebWatch(true);
+    reportFocusState(true);
+
+    setStatus('专注中', '#c84b31');
+    document.body.classList.remove('is-paused');
+    updatePauseBtn();
+    tickFocus();
+}
+
+function updatePauseBtn() {
+    const b = document.getElementById('pause-btn');
+    if (b) b.textContent = focusState.paused ? '继续' : '暂停';
+}
+
+/** 专注进行中才显示「暂停 / 结束」这一组按钮 */
+function setFocusActions(show) {
+    const box = document.getElementById('focus-actions');
+    if (!box) return;
+    box.style.display = show ? 'flex' : 'none';
+    if (show) updatePauseBtn();
+    // 「记一次分心」跟着专注状态启用/置灰。两处按钮都由这里同步，
+    // 不各写一遍——两处状态不同步比一直可点更让人困惑
+    syncDistractButtons();
+}
+
+function setStatus(text, color) {
+    const el = document.getElementById('status-ai');
+    if (el) { el.textContent = '状态：' + text; el.style.color = color || ''; }
+}
+
+// 屏幕边缘泛红（第 102 项）
+function flashWarning(level) {
+    const mask = document.getElementById('warn-mask');
+    if (!mask) return;
+    mask.style.opacity = level === 'heavy' ? '1' : '0.5';
+    setTimeout(clearWarning, level === 'heavy' ? 2400 : 1000);
+}
+function clearWarning() {
+    const mask = document.getElementById('warn-mask');
+    if (mask) mask.style.opacity = '0';
+}
+
+// ===========================================================================
+// 任务树
+// ===========================================================================
+
+// 编辑距离。用来判断"这次输的任务和以前某条是不是同一件事"。
+// 只做提示，不替用户合并——猜错一次，用户就不敢再用这个提示了
+function editDistance(a, b) {
+    const m = a.length;
+    const n = b.length;
+    if (!m) return n;
+    if (!n) return m;
+
+    let prev = new Array(n + 1);
+    let cur = new Array(n + 1);
+    for (let j = 0; j <= n; j++) prev[j] = j;
+
+    for (let i = 1; i <= m; i++) {
+        cur[0] = i;
+        for (let j = 1; j <= n; j++) {
+            const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+            cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+        }
+        const tmp = prev; prev = cur; cur = tmp;
+    }
+    return prev[n];
+}
+
+function normTitle(s) {
+    return String(s || '').toLowerCase()
+        .replace(/[\s，。、,.：:；;（）()"'“”‘’《》<>\-—_/\\]/g, '');
+}
+
+function similarTask(title) {
+    const t = normTitle(title);
+    if (t.length < 3) return null;
+
+    let best = null;
+    let bestScore = 0;
+    for (const task of Store.data.tasks) {
+        const u = normTitle(task.title);
+        if (u.length < 3) continue;
+        const score = 1 - editDistance(t, u) / Math.max(t.length, u.length);
+        if (score > bestScore) { bestScore = score; best = task; }
+    }
+    // 0.62 是试出来的：再低会把「高数作业」和「高数复习」判成同一件，
+    // 再高则连「第三章习题」和「第三章习题（二）」都匹配不上
+    return bestScore >= 0.62 ? { task: best, score: bestScore } : null;
+}
+
+function applySimilarEstimate(newId, oldId) {
+    const from = Store.data.tasks.find((x) => x.id === oldId);
+    const to = Store.data.tasks.find((x) => x.id === newId);
+    if (!from || !to) return;
+    to.estMin = from.estMin;
+    Store.save();
+    renderTaskTree();
+    const box = document.getElementById('ai-result-box');
+    if (box) box.textContent = `已沿用「${from.title}」的预估：${from.estMin} 分钟。`;
+}
+
+/**
+ * 三个按钮（加入任务树 / 一键拆解 / 预估时长）都可能在输入框空着时被点到。
+ * 早先三处各写一套：一处语音、两处 alert，话术还不一样。
+ * 现在统一成：聚焦输入框 + 在结果框写一行红字——不弹窗，不用再点「知道了」。
+ */
+function needTaskInput() {
+    const input = document.getElementById('task-input');
+    if (input) input.focus();
+    const box = document.getElementById('ai-result-box');
+    if (box) box.innerHTML = '<span style="color:#c84b31;">先在输入框里写一句要做什么，再点这个按钮。</span>';
+}
+
+function addTaskFromInput() {
+    const input = document.getElementById('task-input');
+    const select = document.getElementById('subject-select');
+    const title = input ? input.value.trim() : '';
+    if (!title) { needTaskInput(); return; }
+
+    const t = Store.addTask({
+        title,
+        parentId: selectedTaskId || null,
+        subject: select ? select.value : 'general',
+        estMin: Store.settings.focusMin,
+    });
+    if (input) input.value = '';
+    selectedTaskId = null;
+    renderTaskTree();
+
+    // 和历史任务撞车时给一句提示。它只写进结果框，不弹窗——
+    // 用户正在连续录任务，弹窗会打断节奏
+    const sim = similarTask(title);
+    if (sim && sim.task.id !== t.id) {
+        const box = document.getElementById('ai-result-box');
+        if (box) {
+            box.innerHTML = `上次做过类似的：<b>${escapeHTML(sim.task.title)}</b>（预估 ${sim.task.estMin}′）
+                <button class="mini-btn" style="margin-left:8px;"
+                    onclick="applySimilarEstimate('${t.id}','${sim.task.id}')">沿用它的预估</button>`;
+        }
+    }
+    return t;
+}
+
+function renderTaskTree() {
+    const box = document.getElementById('task-tree');
+    if (!box) return;
+
+    const tree = Store.taskTree();
+    const planIds = Store.planIds();
+    if (tree.length === 0) {
+        box.innerHTML = '<p class="empty-tip">还没有任务。上面输入目标，点「加入任务树」或「一键拆解」。</p>';
+        return;
+    }
+
+    const walk = (nodes) => nodes.map((n) => {
+        const done = n.status === 'done';
+        const inPlan = planIds.includes(n.id);
+        return `
+        <div class="task-node" style="margin-left:${n.depth * 20}px;">
+            <label class="task-check">
+                <input type="checkbox" ${done ? 'checked' : ''} onchange="toggleTask('${n.id}', this.checked)">
+                <span class="${done ? 'task-done' : ''}">${escapeHTML(n.title)}</span>
+            </label>
+            <span class="task-meta">${n.estMin}′</span>
+            <span class="task-ops">
+                <button type="button" title="以此为目标开始专注" onclick="pickTask('${n.id}')">专注</button>
+                <button type="button" class="${inPlan ? 'is-plan' : ''}" title="${inPlan ? '移出今日三件事' : '加入今日三件事'}"
+                        onclick="toggleTodayPlan('${n.id}')">${inPlan ? '✓' : '今'}</button>
+                <button type="button" title="添加子任务" onclick="setParent('${n.id}')">＋</button>
+                <button type="button" title="删除" onclick="deleteTask('${n.id}')">×</button>
+            </span>
+        </div>${n.children.length ? walk(n.children) : ''}`;
+    }).join('');
+
+    box.innerHTML = walk(tree);
+}
+
+// ---------------------------------------------------------------------------
+// 今日三件事
+//
+// 上限就是三。放宽到五件、十件，它立刻变成一个更小的任务列表，
+// 而"今天只做这三件"这个约束本身才是它有用的原因。
+// ---------------------------------------------------------------------------
+function renderTodayPlan() {
+    const box = document.getElementById('today-plan-list');
+    if (!box) return;
+
+    const list = Store.planTasks();
+    const rows = [];
+    for (let i = 0; i < 3; i++) {
+        const t = list[i];
+        if (t) {
+            const done = t.status === 'done';
+            rows.push(`<div class="plan-row${done ? ' done' : ''}">
+                <span class="plan-no">${i + 1}</span>
+                <span class="plan-name${done ? ' task-done' : ''}">${escapeHTML(t.title)}</span>
+                <span class="plan-ops">
+                    ${done
+                        ? '<span class="plan-tag">已完成</span>'
+                        : `<button type="button" class="mini-btn" onclick="pickTask('${t.id}')">开始</button>`}
+                    <button type="button" class="mini-btn" onclick="removeFromTodayPlan('${t.id}')">移除</button>
+                </span>
+            </div>`);
+        } else {
+            rows.push(`<div class="plan-row empty">
+                <span class="plan-no">${i + 1}</span>
+                <span class="plan-name">空着 —— 在下面任务行点「今」挑一件</span>
+            </div>`);
+        }
+    }
+    box.innerHTML = rows.join('');
+}
+
+function toggleTodayPlan(taskId) {
+    const r = Store.togglePlan(taskId);
+    if (r && r.reason === 'full') {
+        showModal('今天已经三件了', `
+            <p>先把其中一件做完，或者移除一件，再加新的。</p>
+            <p style="font-size:13px;color:#666;margin-top:10px;">
+                三件是上限。再多就不叫「今天要做的事」，只是把一个更长的任务列表起个新名字。
+            </p>
+        `);
+        return;
+    }
+    renderTodayPlan();
+    renderTaskTree();
+}
+
+function removeFromTodayPlan(taskId) {
+    Store.removeFromPlan(taskId);
+    renderTodayPlan();
+    renderTaskTree();
+}
+
+function toggleTask(id, checked) {
+    Store.updateTask(id, { status: checked ? 'done' : 'todo' });
+
+    // 复习排期跟着勾选状态走，而且要幂等：
+    // 原来每勾一次就 push 一条，勾上→取消→再勾上会留下两条一模一样的复习，
+    // 复习面板里同一件事出现两次，用户点掉一个还剩一个。
+    const mine = Store.data.reviews.filter((r) => r.taskId === id);
+    if (checked) {
+        if (!mine.some((r) => !r.done)) {
+            Store.data.reviews.push({
+                id: Store.uid(),
+                taskId: id,
+                dueAt: nextReviewDates()[0],
+                done: false,
+            });
+        }
+    } else {
+        // 取消完成 = 撤回这条排期，但已经复习过的轮次保留（那是历史）
+        Store.data.reviews = Store.data.reviews.filter((r) => !(r.taskId === id && !r.done));
+    }
+
+    Store.save();
+    renderTaskTree();
+    renderGrowth();
+    renderReviews();
+    renderTodayPlan();
+}
+
+function pickTask(id) {
+    const t = Store.data.tasks.find((x) => x.id === id);
+    if (!t) return;
+    selectedTaskId = id;
+    const input = document.getElementById('task-input');
+    if (input) input.value = t.title;
+
+    // 按钮写的是「以此为目标开始专注」，那就真的开始。
+    // 原来只把标题填进输入框，用户还得自己去点圆环——中间那一步毫无理由。
+    // 时长默认取任务的预估分钟数，不用再跑一趟设置页。
+    startPomodoro(null, { taskId: id, minutes: t.estMin });
+}
+
+function setParent(id) {
+    selectedTaskId = id;
+    const t = Store.data.tasks.find((x) => x.id === id);
+    const input = document.getElementById('task-input');
+    if (input) { input.value = ''; input.placeholder = '输入子任务，回车加入「' + t.title + '」'; input.focus(); }
+}
+
+function deleteTask(id) {
+    if (!confirm('删除这个任务及其所有子任务？')) return;
+    Store.removeTask(id);
+    if (selectedTaskId === id) selectedTaskId = null;
+    renderTaskTree();
+}
+
+// AI 拆解：只把结果摊开给他看，写不写进任务树由他点。
+//
+// 2026-11-26 改手动。原来解析完就自动 addTask，问题是：
+//   ① 模型偶尔把步骤写成一长串（"撰写论文初稿，完成3000字"），
+//      自动写进去他就得手动一条条删；
+//   ② 同一个目标点两次「一键拆解」，任务树里就多一整棵重复的子树；
+//   ③ 拆出来的步骤经常不是他想要的那种分法，先看一眼再决定更省事。
+// 代价是多一次点击，换来的是任务树里不会出现他没同意过的任务。
+let pendingBreakdown = null;   // { title, subject, steps }
+
+async function aiBreakdown() {
+    const input = document.getElementById('task-input');
+    const box = document.getElementById('ai-result-box');
+    const select = document.getElementById('subject-select');
+    const val = input ? input.value.trim() : '';
+    if (!val) { needTaskInput(); return; }
+
+    if (box) box.innerHTML = '推演中…';
+    pendingBreakdown = null;       // 新一轮推演，上一轮没提交的结果作废
+    try {
+        const subject = select ? select.value : 'general';
+        // 说话方式从设置里读，和「先生」聊天同一份。2026-11-25 之前
+        // 这里直接裸拼 PROMPT_BREAKDOWN，五档在拆解这边等于不存在
+        const styleId = (typeof promptStyleId === 'function')
+            ? promptStyleId(Store.settings)
+            : 'coach';
+        const prompt = (typeof buildBreakdownPrompt === 'function')
+            ? buildBreakdownPrompt(subject, styleId)
+            : PROMPT_BREAKDOWN;
+
+        // 用户那句话原样丢进去，模型会当成命令去执行（"写一篇论文"→ 真写一篇）。
+        // 包一层引号 + "把目标拆开"，把命令变成被引用的目标，实测差别很大
+        const text = await askAI(prompt, `把下面这个目标拆开：「${val}」`);
+        const parsed = (typeof parseBreakdown === 'function')
+            ? parseBreakdown(text)
+            : { judge: '', steps: [], usedMarker: false };
+
+        if (parsed.steps.length > 0) {
+            pendingBreakdown = { title: val, subject, steps: parsed.steps.slice() };
+            if (box) box.innerHTML = breakdownHTML(parsed) + breakdownCommitHTML(parsed.steps.length);
+        } else if (box) {
+            box.innerHTML = breakdownHTML(parsed)
+                + `<p style="color:#c84b31;font-size:12px;margin-top:8px;">模型这次没按「每步一行、数字开头」输出，所以没有可加入的步骤。上面的内容可以手动加。</p>`;
+        }
+    } catch (e) {
+        if (box) box.innerHTML = formatAIError(e);
+    }
+}
+
+/** 结果框底部那一条：加入任务树的按钮 + 一句说明 */
+function breakdownCommitHTML(n) {
+    return `<div class="bd-commit">
+        <button class="mini-btn" onclick="commitBreakdown()">加入任务树（${n} 条）</button>
+        <span>看一遍再决定。不点这里不会往任务树写任何东西。</span>
+    </div>`;
+}
+
+/** 点了才写。写的是"上一次拆的那一份"，不是输入框里现在的内容 */
+function commitBreakdown() {
+    const p = pendingBreakdown;
+    if (!p || !p.steps.length) return;
+
+    const parent = Store.addTask({ title: p.title, subject: p.subject, estMin: p.steps.length * 25 });
+    p.steps.forEach((l) => Store.addTask({ title: l, parentId: parent.id, subject: p.subject, estMin: 25 }));
+    renderTaskTree();
+
+    const n = p.steps.length;
+    pendingBreakdown = null;
+    const box = document.getElementById('ai-result-box');
+    if (box) {
+        const bar = box.querySelector('.bd-commit');
+        if (bar) {
+            bar.innerHTML = `<span style="color:#2f7a56;">已加入任务树：${n} 条，见下方的「任务树」，想改标题直接点任务行。</span>`;
+        }
+    }
+}
+
+/**
+ * 把拆解结果画成两段：判断段灰底、步骤段带编号。
+ *
+ * 分两段不只是好看。判断段是给人读的，步骤段是会进任务树的——
+ * 混在一起时用户会以为"难点在哪"那几句也是任务，回头发现任务树没多出来，
+ * 就以为功能坏了。
+ */
+function breakdownHTML(parsed) {
+    const judge = String(parsed && parsed.judge || '').trim();
+    const steps = (parsed && parsed.steps) || [];
+
+    let html = '';
+    if (judge) {
+        html += `<div class="bd-judge">${formatAIReply(judge)}</div>`;
+    }
+    if (steps.length > 0) {
+        const li = steps.map((s, i) => `<li><b>${i + 1}.</b> ${escapeHTML(s)}</li>`).join('');
+        html += `<ol class="bd-steps" style="list-style:none;padding-left:0;margin:10px 0 0;">${li}</ol>`;
+    }
+    if (!judge && steps.length === 0) {
+        html = '模型返回了空内容，换个说法再试一次。';
+    }
+    return html;
+}
+
+async function aiEstimate() {
+    const input = document.getElementById('task-input');
+    const val = input ? input.value.trim() : '';
+    if (!val) { needTaskInput(); return; }
+    showModal('预估时长', '正在估算…');
+    try {
+        showModal('预估时长', formatAIReply(await aiEstimateTask(val)));
+    } catch (e) {
+        showModal('预估时长', formatAIError(e));
+    }
+}
+
+// 分心回来的一句话（赛题"被打断后快速恢复状态"）
+//
+// 为什么不用模型：这句话必须断网、没填 Key 时也能出现；而它需要的信息
+// （去了哪、待了多久、当前任务）本来就都在手上，问模型只是绕远路。
+// 真要个性化，那是下一步的事，不该拿"必须联网"换一句寒暄。
+function showComeback(ev) {
+    if (!ev || !ev.counted) return;
+
+    // 轻度也出条，只是更短更淡。原来只有重度才出——
+    // 而重度在 11-22 之前从来没产生过，这条横幅等于不存在
+    const heavy = ev.level === 'heavy';
+
+    const old = document.getElementById('comeback-bar');
+    if (old) old.remove();
+
+    const mins = Math.max(1, Math.round((ev.seconds || 0) / 60));
+    const task = focusState.task ? `「${focusState.task}」` : '刚才那件事';
+
+    // 空闲和切窗是两种事：人没动，不是"去了别的地方"。
+    // 原来一律按切窗的文案写，会显示「刚才在 别的地方 待了 3 分钟」——
+    // 明明哪儿也没去，读起来像程序在瞎猜
+    const line = ev.kind === 'idle'
+        ? `你离开电脑 ${mins} 分钟。回来了，先把 ${escapeHTML(task)} 捡起来，做 5 分钟。`
+        : (() => {
+            const where = (ev.app && window.AppRules) ? AppRules.label(ev.app) : '别的地方';
+            const at = ev.site ? `${where} · ${ev.site}` : where;
+            return `刚才在 <b>${escapeHTML(at)}</b> 待了 ${mins} 分钟。`
+                + `回到 ${escapeHTML(task)}，先做 5 分钟就好。`;
+        })();
+
+    const bar = document.createElement('div');
+    bar.id = 'comeback-bar';
+    bar.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);'
+        + 'z-index:80;max-width:460px;padding:12px 16px;border-radius:8px;'
+        + 'background:var(--card);border:1px solid var(--line);color:var(--ink-2);'
+        + 'font-size:13px;line-height:1.7;box-shadow:0 6px 20px rgba(0,0,0,.12);';
+    bar.innerHTML = line;
+    document.body.appendChild(bar);
+
+    setTimeout(() => { if (bar.parentNode) bar.remove(); }, heavy ? 12000 : 5000);
+}
+
+// 打断后复原卡（第 16 项）：显示的是真实的上一个任务
+/**
+ * 打断后复原：把「上一次专注的那件事」递回来。
+ *
+ * 取最近一条有任务的会话，不管它是完成还是中断——
+ * 早先只找 !aborted 的，结果用户正是被打断之后点这个按钮，
+ * 卡片却把上上一次「已经做完的」摆出来，跟要他接着做的事不是一件。
+ */
+function showRestoreCard() {
+    // 按开始时间取，不按数组顺序：导入合并进来的记录可能插在中间
+    const last = Store.data.sessions
+        .filter((s) => s.task)
+        .sort((a, b) => new Date(b.startedAt || 0) - new Date(a.startedAt || 0))[0] || null;
+    const name = last ? last.task : '（还没有开始过专注）';
+    const box = document.getElementById('restore-task-name');
+    if (box) box.innerText = name;
+    const modal = document.getElementById('restore-modal');
+    if (modal) modal.style.display = 'flex';
+}
+
+// ===========================================================================
+// 情绪与陪伴
+// ===========================================================================
+async function sendChat() {
+    const input = document.getElementById('chat-input');
+    const history = document.getElementById('chat-history');
+    const text = input ? input.value.trim() : '';
+    if (!text) return;
+
+    history.innerHTML += `<p style="text-align:right;color:#5470c6;"><b>我：</b>${escapeHTML(text)}</p>`;
+    input.value = '';
+
+    const ph = document.createElement('p');
+    ph.style.color = '#c84b31';
+    ph.innerHTML = '<b>先生：</b>…';
+    history.appendChild(ph);
+    history.scrollTop = history.scrollHeight;
+
+    try {
+        const reply = await aiCoachReply(text);
+        ph.innerHTML = '<b>先生：</b>' + formatAIReply(reply);
+        // 文字情绪分析（第 17 项）：不读取摄像头，只分析文字
+        const risk = emotionScore(text);
+        if (risk >= 70) {
+            ph.innerHTML += `<p style="font-size:12px;color:#c84b31;margin-top:6px;">（文字里焦虑词较多，要不要先做一次 60 秒呼吸？）</p>`;
+        }
+    } catch (e) {
+        ph.innerHTML = '<b>先生：</b>' + formatAIError(e);
+    }
+    history.scrollTop = history.scrollHeight;
+}
+
+// 极简情绪打分：只数关键词，不做任何"识别"。分数是启发式，不是结论。
+const ANXIOUS_WORDS = ['焦虑', '慌', '崩', '来不及', '废了', '完了', '睡不着', '烦', '怕', '压力', '不想活', '绝望', '累死'];
+function emotionScore(text) {
+    const hit = ANXIOUS_WORDS.filter((w) => text.includes(w)).length;
+    return Math.min(100, hit * 25);
+}
+
+function analyzeEmotion() {
+    const input = document.getElementById('chat-input');
+    const text = input ? input.value.trim() : '';
+    if (!text) { showModal('情绪自查', '先在下面输入框写一句此刻的感受。'); return; }
+    const score = emotionScore(text);
+    const tips = score >= 75
+        ? '文字里出现了较多高强度词。建议：立刻离开屏幕 5 分钟，做 4-7-8 呼吸。如果持续两周情绪低落，找学校心理中心聊聊，这比自己扛有效。'
+        : score >= 50
+            ? '有些压力信号。建议：把当前任务拆到小得不可能失败的程度，先做 5 分钟。'
+            : score >= 25
+                ? '轻度紧张，正常范围。建议：先做一次 60 秒呼吸再开始。'
+                : '没检测到明显压力词。可以开始了。';
+    showModal('情绪自查', `
+        <p>文字压力指数：<b style="color:#c84b31;">${score}</b> / 100</p>
+        <p style="font-size:12px;color:#999;margin:8px 0;">（基于关键词计数，不涉及摄像头或语音，不是医学诊断）</p>
+        <p style="margin-top:12px;">${tips}</p>
+    `);
+}
+
+// 呼吸引导：4 轮 4-4-6，随时可退出。
+// 三个坑都在这一版修掉了：
+//   1. 原来用递归 setTimeout 但没留句柄 —— 退出不了，只能等它自己跑完；
+//   2. 原来重复点按钮会叠出两条并行的计时链，两边抢着改同一个圆圈；
+//   3. 原来 delay 写的是 `step === 2 ? 6000 : 4000`，可 step 在呼气分支里
+//      已经被重置成 0，呼气实际只给 4 秒，而文字写的是 6 秒。
+let breathTimer = null;
+let breathRound = 0;
+
+function stopBreathing() {
+    if (breathTimer) {
+        clearTimeout(breathTimer);
+        breathTimer = null;
+    }
+    breathRound = 0;
+
+    const box = document.getElementById('breath-box');
+    const c = document.getElementById('breath-circle');
+    const t = document.getElementById('breath-text');
+    if (box) box.style.display = 'none';
+    if (c) {
+        c.style.transition = 'transform .4s ease, background-color .4s ease';
+        c.style.transform = 'scale(1)';
+        c.style.backgroundColor = '#91cc75';
+        c.innerText = '吸气';
+    }
+    if (t) t.innerText = '跟随圆圈，慢慢放松...';
+}
+
+function startBreathing() {
+    const box = document.getElementById('breath-box');
+    if (!box) return;
+    // 已在跑就先停掉，避免两条计时链并行
+    stopBreathing();
+    box.style.display = 'block';
+
+    let step = 0;
+    const c = document.getElementById('breath-circle');
+    const t = document.getElementById('breath-text');
+
+    const run = () => {
+        if (breathRound >= 4) {
+            t.innerText = '完成。现在回到你的目标上。';
+            c.innerText = '完成';
+            breathTimer = null;
+            return;
+        }
+        let delay;
+        if (step === 0) {
+            // 吸气：4 秒撑开
+            c.style.transition = 'transform 4s ease-in-out, background-color .4s ease';
+            c.style.transform = 'scale(1.8)';
+            c.style.backgroundColor = '#5470c6';
+            c.innerText = '吸气';
+            t.innerText = '慢慢吸气 4 秒...';
+            step = 1;
+            delay = 4000;
+        } else if (step === 1) {
+            c.innerText = '憋气';
+            t.innerText = '屏住呼吸 4 秒...';
+            step = 2;
+            delay = 4000;
+        } else {
+            // 呼气：6 秒缩回，动画时长跟文字对得上
+            c.style.transition = 'transform 6s ease-in-out, background-color .4s ease';
+            c.style.transform = 'scale(1)';
+            c.style.backgroundColor = '#91cc75';
+            c.innerText = '呼气';
+            t.innerText = '缓缓呼气 6 秒...';
+            step = 0;
+            breathRound++;
+            delay = 6000;
+        }
+        breathTimer = setTimeout(run, delay);
+    };
+    run();
+}
+
+// ===========================================================================
+// 看板渲染（全部读 Store）
+// ===========================================================================
+function renderDailyStats() {
+    const today = Store.statsOfDay(Store.todayKey());
+    const live = liveFocusMinutes();
+    const t = document.getElementById('today-focus-time');
+    const c = document.getElementById('today-focus-count');
+    if (t) t.innerHTML = `${today.minutes + live} <span>分钟</span>`;
+    if (c) c.innerHTML = `${today.count} <span>次</span>`;
+}
+
+function renderGoalProgress() {
+    const bar = document.getElementById('goal-progress-bar');
+    const text = document.getElementById('goal-progress-text');
+    if (!bar || !text) return;
+
+    const goal = Store.settings.dailyGoalMin || 120;
+    const cur = Store.statsOfDay(Store.todayKey()).minutes + liveFocusMinutes();
+    const p = Math.min(100, Math.round((cur / goal) * 100));
+    bar.style.width = p + '%';
+    text.innerText = `${p}%`;
+}
+
+function renderBillingDiary() {
+    const diary = document.getElementById('billing-diary');
+    if (!diary) return;
+
+    const today = Store.sessionsOfDay(Store.todayKey());
+    if (today.length === 0) { diary.innerHTML = '今日暂无修习账单。'; return; }
+
+    const total = today.reduce((a, s) => a + s.minutes, 0);
+    const dist = today.reduce((a, s) => a + (s.distractions || 0), 0);
+    const st = Store.statsOfDay(Store.todayKey());
+
+    diary.innerHTML = `
+        <div>======= 修习账单 =======</div>
+        <div>支出时间：${total} 分钟</div>
+        <div>收入知识：${today.length} 项</div>
+        <div>分心次数：${dist} 次</div>
+        <div>分心频率：${st.distractPerHour} 次／小时</div>
+        <div>------------------------</div>
+        ${today.slice(-3).reverse().map((s) => `<div>· ${new Date(s.startedAt || Date.now()).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} ${escapeHTML(s.task)}（${s.aborted ? '中断' : s.minutes + 'm'}）</div>`).join('')}
+        <div>========================</div>`;
+}
+
+// 高效时段：不看"哪个小时坐得久"，看"哪个小时坐得住"
+function renderBestHours() {
+    const box = document.getElementById('best-hours');
+    if (!box) return;
+    const tip = document.getElementById('best-hours-tip');
+
+    const rows = Store.bestFocusHours(3);
+    const total = Store.data.sessions.filter((s) => s.startedAt && !s.aborted).length;
+
+    if (rows.length === 0 || total < 3) {
+        box.innerHTML = '<p class="empty-tip">样本还不够。完成 3 次专注后再来看。</p>';
+        if (tip) tip.innerText = `目前有 ${total} 次有效专注。`;
+        return;
+    }
+
+    box.innerHTML = rows.map((r, i) => {
+        const range = `${pad(r.hour)}:00 – ${pad((r.hour + 1) % 24)}:00`;
+        const tag = i === 0 ? '最稳' : '第 ' + (i + 1);
+        const rate = Math.round(r.abortRate * 100);
+        return `<div class="log-row"><span>${tag}</span><span>${range}　${r.min} 分钟 · 中断 ${rate}%</span></div>`;
+    }).join('');
+
+    if (!tip) return;
+    const best = rows[0];
+
+    // 课表和统计要能对上话。不然会出现"推荐 10:00 是你的黄金时段"，
+    // 而那个时间你其实在教三201 上高数——数据没错，建议没用。
+    const conflict = Store.todayCourses().find((c) => {
+        const h = parseInt(String(c.start || '').split(':')[0], 10);
+        return Number.isFinite(h) && h >= best.hour && h <= best.hour + 1;
+    });
+    const clash = conflict ? ` 今天 ${pad(best.hour)}:00 前后你有「${conflict.name}」，那就换到相邻的空档。` : '';
+
+    if (best.hour >= 0 && best.hour < 6) {
+        // 深夜数据好看是常态：安静、没人打扰。但这是拿第二天的注意力换的，
+        // 直接推荐"以后都半夜学"是害人，必须把这笔账说清
+        tip.innerText = `数据上 ${pad(best.hour)} 点最稳，但这是深夜。安静换来的是第二天的注意力，长期账不划算——当应急可以，别当常规作息。`;
+    } else if (best.abortRate > 0.4) {
+        tip.innerText = `${pad(best.hour)} 点开始得最多，但中断率 ${Math.round(best.abortRate * 100)}%，说明这里只是坐得久，不是坐得住。试试把单次时长压到 15 分钟。`;
+    } else {
+        tip.innerText = `把最难的那件事排在 ${pad(best.hour)}:00 前后。这个时段你的完成率最高，别拿它刷手机。${clash}`;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 本周复盘
+//
+// 比的是"上周的同一时刻"，不是"上周整周"。周三打开软件时，
+// 拿 3 天去比 7 天，屏幕上永远写着"下降 60%"——这种数字没有信息量，
+// 只有伤害。所以口径统一到"从周一起，到此刻为止"。
+// ---------------------------------------------------------------------------
+function renderWeekReport() {
+    const box = document.getElementById('week-report');
+    if (!box) return;
+
+    const r = Store.weekReport();
+    if (r.isNew) {
+        box.innerHTML = '<p class="empty-tip">这周还没有记录。完成一次专注之后，这里会算出本周与上周同期的对比。</p>';
+        return;
+    }
+
+    const cur = r.cur;
+    const abortPct = cur.count ? Math.round(cur.abortRate * 100) : 0;
+
+    let deltaTxt, deltaCls;
+    if (r.deltaPct === null) {
+        deltaTxt = '上周同期没有记录，这是第一次有数据的一周';
+        deltaCls = 'flat';
+    } else if (r.deltaPct === 0) {
+        deltaTxt = '与上周同期持平';
+        deltaCls = 'flat';
+    } else if (r.deltaPct > 0) {
+        deltaTxt = `比上周同期多 ${r.deltaPct}%`;
+        deltaCls = 'up';
+    } else {
+        deltaTxt = `比上周同期少 ${Math.abs(r.deltaPct)}%`;
+        deltaCls = 'down';
+    }
+
+    const best = cur.bestHour ? `${pad(cur.bestHour.hour)}:00` : '—';
+
+    // 结论只用能解释的事实，不做鼓励。样本太小时先说明样本小
+    let note;
+    if (cur.count === 0) {
+        note = '本周一次专注都没有。';
+    } else if (cur.count < 3) {
+        note = `本周只有 ${cur.count} 次记录，不到 3 次，下面的比例先别当真。`;
+    } else if (cur.abortRate >= 0.5) {
+        note = `中断率 ${abortPct}%——一半以上的开始都没走完。下一次把时长砍到 ${Math.max(10, Math.round(cur.avgMin / 2) || 10)} 分钟试试，先把"能完成"这件事找回来。`;
+    } else if (r.deltaPct !== null && r.deltaPct <= -30) {
+        note = '比上周少了不少。如果是考试周或者课程变多了，这是正常的；如果不是，翻一下分心记录。';
+    } else if (cur.bestHour) {
+        note = `你最坐得住的是 ${best} 前后。把最难的那件事排在这，比排在你最困的时候管用。`;
+    } else {
+        note = '本周节奏稳定，继续保持。';
+    }
+
+    box.innerHTML = `
+        <div class="week-head">
+            <div class="week-big"><b>${cur.minutes}</b><span>分钟</span></div>
+            <div class="week-delta ${deltaCls}">${deltaTxt}</div>
+        </div>
+        <div class="week-grid">
+            <div><span>完成次数</span><b>${cur.doneCount}</b></div>
+            <div><span>中断率</span><b>${abortPct}%</b></div>
+            <div><span>最长一次</span><b>${cur.longest} 分</b></div>
+            <div><span>最坐得住</span><b>${best}</b></div>
+        </div>
+        <p class="week-note">${escapeHTML(note)}</p>
+        <p class="week-foot">统计区间：本周一到现在，${r.daysPassed} 天。对比的是上周同期，不是上周整周。</p>
+    `;
+}
+
+// ---------------------------------------------------------------------------
+// 课程表
+//
+// 为什么要让用户自己导入：教务系统没有统一接口，学校之间的页面结构千差万别，
+// 逐个学校写爬虫是不可能维护的。但"课表"这个东西结构极其固定——
+// 七列、若干节、每格一门课。所以把它做成一张可粘贴的表，比接任何接口都稳。
+//
+// 导入是覆盖式的：粘贴一张表本来表达的就是"这就是我的全部课程"，
+// 如果做成追加，同一份文件粘两次就全是重课。
+// ---------------------------------------------------------------------------
+const WEEKDAY_NAMES = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+
+function parseWeekday(v) {
+    const s = String(v == null ? '' : v).trim();
+    if (/^[1-7]$/.test(s)) return Number(s);
+    const map = { '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '日': 7, '天': 7 };
+    const m = /(?:周|星期|礼拜)\s*([一二三四五六日天])/.exec(s);
+    if (m) return map[m[1]];
+    if (map[s]) return map[s];
+    return null;
+}
+
+function splitTtLine(line) {
+    if (line.indexOf('\t') >= 0) return line.split('\t');
+    if (/[,，]/.test(line)) return line.split(/[,，]/);
+    return line.split(/\s{2,}/);
+}
+
+/**
+ * 解析粘贴进来的课表。返回 { list, skipped }。
+ * 每行：课程名,星期,开始节,结束节,地点,教师,周次
+ * 后四项可省略；节次支持 "1-2" 这种合并写法。
+ */
+function parseTimetable(text) {
+    const list = [];
+    const skipped = [];
+    String(text || '').split(/\r?\n/).forEach((raw) => {
+        const line = raw.trim();
+        if (!line) return;
+        // 跳过表头和分隔线
+        if (/课程(名|名称)?\s*[,，\t]/.test(line) && /(星期|周几|节次)/.test(line)) return;
+        if (/^[-=_]{3,}$/.test(line)) return;
+
+        const cells = splitTtLine(line).map((s) => s.trim());
+        if (!cells[0]) { skipped.push(line); return; }
+
+        const weekday = parseWeekday(cells[1]);
+        if (!weekday) { skipped.push(line); return; }
+
+        const fromRaw = String(cells[2] || '');
+        const toRaw = String(cells[3] || '').trim();
+        let from, to, next;
+        const merged = /(\d+)\s*[-~—至]\s*(\d+)/.exec(fromRaw);
+
+        if (merged && !/^\d+$/.test(toRaw)) {
+            // "5-6" 这种把起止节写在一个格子里的，后面所有字段都要往前挪一位，
+            // 否则地点会被当成教师、教师被当成周次——整行错位但看不出来。
+            from = Number(merged[1]);
+            to = Number(merged[2]);
+            next = 3;
+        } else {
+            from = parseInt(fromRaw, 10);
+            to = parseInt(toRaw, 10);
+            if (!Number.isFinite(from)) { skipped.push(line); return; }
+            if (!Number.isFinite(to)) to = from;
+            next = 4;
+        }
+
+        list.push({
+            name: cells[0].slice(0, 40),
+            weekday,
+            from: Math.max(1, from),
+            to: Math.max(1, Math.max(from, to)),
+            place: (cells[next] || '').slice(0, 40),
+            teacher: (cells[next + 1] || '').slice(0, 20),
+            weeks: (cells[next + 2] || '').slice(0, 40),
+        });
+    });
+    return { list, skipped };
+}
+
+// 课表当前在看的周次。null = 跟着今天走（默认）。
+// 每周的课不一样，所以必须能翻周核对：单双周、只有几周上的课、
+// 中途换教室的实验课，都要翻到那一周才看得见。
+let ttViewWeek = null;
+
+/** 翻周。没填学期第一周就算不出周次，直接提示，不要跳成「第 -3 周」 */
+function ttShiftWeek(dir) {
+    const now = Store.currentWeekNo();
+    if (now == null) {
+        const tip = document.getElementById('tt-week-hint');
+        if (tip) {
+            tip.style.color = 'var(--accent)';
+            tip.textContent = '要翻周，得先在下面填「学期第一周的周一」。没填就只能看全部课程。';
+        }
+        return;
+    }
+    const base = ttViewWeek == null ? Math.max(1, now) : ttViewWeek;
+    const next = Math.min(30, Math.max(1, base + Number(dir || 0)));
+    if (next === ttViewWeek) return;
+    ttViewWeek = next;
+    renderTimetable();
+}
+
+/** 回到跟着今天走的状态 */
+function ttBackToNow() {
+    ttViewWeek = null;
+    renderTimetable();
+}
+
+function renderTimetable() {
+    const grid = document.getElementById('tt-grid');
+    const listBox = document.getElementById('tt-list');
+    const countEl = document.getElementById('tt-count');
+    const hintEl = document.getElementById('tt-week-hint');
+    const curEl = document.getElementById('tt-current');
+    const titleEl = document.getElementById('tt-title');
+    const labelEl = document.getElementById('tt-week-label');
+    const backBtn = document.getElementById('tt-week-back');
+    if (!grid) return;
+
+    const all = Store.ttCourses();
+    const slots = Store.ttSlots();
+    const nowWk = Store.currentWeekNo();
+    // 查看周优先于当前周。没设学期起点时两者都是 null，weekInRange 会全放行
+    const wk = ttViewWeek == null ? nowWk : ttViewWeek;
+    const active = all.filter((c) => Store.weekInRange(c.weeks, wk));
+
+    // 现在正在上什么——只在看本周时有意义，翻到别的周就藏起来，
+    // 否则「正在上高等数学」挂在第 12 周的课表上，是错的
+    if (curEl) {
+        if (ttViewWeek != null && ttViewWeek !== nowWk) {
+            curEl.style.display = 'none';
+        } else {
+            curEl.style.display = '';
+            const cur = Store.courseAt();
+            curEl.innerHTML = cur
+                ? `<div class="tt-now on">正在上：<b>${escapeHTML(cur.name)}</b>${cur.place ? ' · ' + escapeHTML(cur.place) : ''}</div>`
+                : '<div class="tt-now">现在没课。</div>';
+        }
+    }
+
+    if (titleEl) {
+        titleEl.textContent = (ttViewWeek != null && ttViewWeek !== nowWk)
+            ? `第 ${ttViewWeek} 教学周课表`
+            : '本周课表';
+    }
+    if (labelEl) {
+        labelEl.textContent = (wk != null && Number(wk) > 0) ? `第 ${wk} 周` : '未设周次';
+    }
+    if (backBtn) {
+        backBtn.style.display = (ttViewWeek != null && ttViewWeek !== nowWk) ? '' : 'none';
+    }
+
+    if (hintEl) {
+        hintEl.style.color = '';
+        if (nowWk === null) {
+            hintEl.textContent = '没设学期第一周，所有课程都显示（单双周不做过滤，也翻不了周）。';
+        } else if (nowWk <= 0) {
+            hintEl.textContent = '学期还没开始，显示的是全部课程。';
+        } else if (ttViewWeek != null && ttViewWeek !== nowWk) {
+            hintEl.textContent = `正在看第 ${ttViewWeek} 周，今天在第 ${nowWk} 周。格子里是这一周实际上课的情况。`;
+        } else {
+            hintEl.textContent = `当前第 ${nowWk} 教学周。只显示这一周实际要上的课。`;
+        }
+    }
+
+    if (countEl) countEl.textContent = all.length ? `（共 ${all.length} 门）` : '';
+
+    if (!all.length) {
+        // 空状态用 flex 撑开，别留在 grid 里被挤成竖排
+        grid.classList.add('is-empty');
+        grid.style.gridTemplateRows = '';
+        grid.innerHTML = '<p class="empty-tip">还没有课。<br>下面粘贴一张表，或者手动加一门。</p>';
+        if (listBox) listBox.innerHTML = '<p class="empty-tip">还没有课。上面粘贴一张表，或者手动加一门。</p>';
+        return;
+    }
+    grid.classList.remove('is-empty');
+
+    // 画满整张作息表，不按「有课的节次」截断。
+    //
+    // 原来 minNo/maxNo 是从课程反推的：最晚一门课在第 8 节，网格就画到第 8 节，
+    // 于是课表看起来 15:45 就放学了——下午 4 点以后那 5 节直接从界面上消失，
+    // 用户以为自己课表没导全。空着的节次本身是信息：哪几节能去自习。
+    //
+    // minNo 也不能从 1 变成 3：第一节没课时左边序号从 3 起，看着像表格缺了头。
+    const slotNos = slots.map((x) => Number(x.no)).filter((n) => Number.isFinite(n));
+    const minNo = 1;
+    const maxNo = Math.max(13, ...slotNos);
+    const rows = Math.max(1, maxNo - minNo + 1);
+
+    // 每个格子都写死 grid-row / grid-column。
+    //
+    // 不写会出事，而且是很难看出来的那种：课程块用的是显式 grid-row 跨行，
+    // 而 CSS Grid 的自动放置会「避开已被显式占用的格子」——于是从有课的那一行
+    // 之后，后面的节次整行往后挪一格。13 节排下来，第 11 节会掉到第 12 行、
+    // 最后一行只剩时间标签没有格子。11 节时行数刚好够，多出来的行落在末尾
+    // 看不出来；换成武大 13 节之后就开始错。
+    let html = '<div class="tt-corner" style="grid-row:1;grid-column:1;"></div>';
+    WEEKDAY_NAMES.forEach((w, i) => {
+        html += `<div class="tt-th" style="grid-row:1;grid-column:${i + 2};">${w}</div>`;
+    });
+
+    for (let no = minNo; no <= maxNo; no++) {
+        const s = slots.find((x) => Number(x.no) === no);
+        const r = no - minNo + 2;
+        html += `<div class="tt-time" style="grid-row:${r};grid-column:1;">${no}<small>${s ? s.start : ''}</small></div>`;
+        for (let d = 1; d <= 7; d++) {
+            html += `<div class="tt-slot" style="grid-row:${r};grid-column:${d + 1};"></div>`;
+        }
+    }
+
+    // 一个格子里可能有好几段课：分段授课（前八周张老师、后八周李老师）、
+    // 断周的（3-4 周一段、6-17 周一段）。原来每段各画一个 div 丢进同一个
+    // grid 区域，后画的直接盖住先画的——屏幕上只剩一个周次，用户以为课漏了。
+    // 现在同一格子内竖排，几段各自占一格，周次各自标。
+    const cells = new Map();
+    active.forEach((c) => {
+        const k = `${c.weekday}|${c.from}|${c.to}`;
+        if (!cells.has(k)) cells.set(k, []);
+        cells.get(k).push(c);
+    });
+
+    const firstWeek = (c) => {
+        const m = /\d+/.exec(String(c.weeks || ''));
+        return m ? Number(m[0]) : 99;
+    };
+    // 块里放不下全名（一列正 125px），完整信息挂 title，鼠标停一下就有
+    const titleOf = (c) => [
+        c.name,
+        c.place ? `地点 ${c.place}` : '',
+        `第${c.from}-${c.to}节`,
+        c.weeks ? `${c.weeks}周` : '',
+        c.teacher || '',
+    ].filter(Boolean).join(' · ');
+
+    cells.forEach((list) => {
+        const c0 = list[0];
+        const pos = `grid-column:${Number(c0.weekday) + 1};grid-row:${Number(c0.from) - minNo + 2}/${Number(c0.to) - minNo + 3};`;
+
+        if (list.length === 1) {
+            html += `<div class="tt-course" title="${escapeHTML(titleOf(c0))}" style="${pos}">
+            <b>${escapeHTML(c0.name)}</b>
+            ${c0.place ? `<small>${escapeHTML(c0.place)}</small>` : ''}
+            ${c0.weeks ? `<em>${escapeHTML(c0.weeks)}周</em>` : ''}
+        </div>`;
+            return;
+        }
+
+        // 两段以上的格子：竖排。地点塞不下就只在 title 里给，
+        // 格子里留「课名 + 周次」——这两样是区分两段课的唯一线索。
+        const items = list.slice().sort((a, b) => firstWeek(a) - firstWeek(b));
+        html += `<div class="tt-stack" style="${pos}">` + items.map((c) => `
+            <div class="tt-stack-item" title="${escapeHTML(titleOf(c))}">
+                <b>${escapeHTML(c.name)}</b>${c.weeks ? `<em>${escapeHTML(c.weeks)}周</em>` : ''}
+            </div>`).join('') + `
+        </div>`;
+    });
+
+    grid.style.gridTemplateRows = `36px repeat(${rows}, 54px)`;
+    grid.innerHTML = html;
+
+    if (listBox) {
+        const sorted = all.slice().sort((a, b) =>
+            (Number(a.weekday) - Number(b.weekday)) || (Number(a.from) - Number(b.from)));
+        // 这一栏列的是「所有课」，不只是这一周的。所以要说清楚哪门这周不上，
+        // 否则用户看见列表里有、格子里没有，会当成导入漏了
+        listBox.innerHTML = sorted.map((c) => {
+            const on = Store.weekInRange(c.weeks, wk);
+            return `
+            <div class="log-row">
+                <span>${WEEKDAY_NAMES[Number(c.weekday) - 1] || '?'} 第${c.from}-${c.to}节</span>
+                <span>${escapeHTML(c.name)}${c.place ? ' · ' + escapeHTML(c.place) : ''}${c.weeks ? ' · ' + escapeHTML(c.weeks) + '周' : ''}${on ? '' : ' <em class="tt-off">这周不上</em>'}</span>
+                <button type="button" class="mini-btn" onclick="deleteCourse('${c.id}')">删除</button>
+            </div>`;
+        }).join('');
+    }
+}
+
+// ---- .ics 导入 ------------------------------------------------------------
+//
+// 为什么不接教务系统接口：那要用户的账号密码，有的还要过验证码。
+// 这是要发给别人用的工具，收密码省下的只是一次粘贴，赔上的是全部信任。
+// .ics 是标准格式，不碰账号、不用网络，教务系统改版也不影响。
+function pickICSFile() {
+    const input = document.getElementById('tt-ics');
+    if (input) input.click();
+}
+
+function onICSFileChange(input) {
+    const file = input && input.files && input.files[0];
+    if (!file) return;
+    const tip = document.getElementById('tt-ics-tip');
+
+    file.text().then((text) => {
+        importICSText(text, file.name);
+    }).catch((e) => {
+        if (tip) {
+            tip.style.color = 'var(--accent)';
+            tip.textContent = `文件读不出来：${e.message || e}`;
+        }
+    }).finally(() => {
+        // 清空 value：不然同一个文件选第二次不会触发 change
+        if (input) input.value = '';
+    });
+}
+
+function importICSText(text, fileName) {
+    const tip = document.getElementById('tt-ics-tip');
+    const say = (msg, bad) => {
+        if (!tip) return;
+        tip.style.color = bad ? 'var(--accent)' : '';
+        tip.textContent = msg;
+    };
+
+    if (!window.IcsParse) { say('解析模块没有加载，重启一下应用。', true); return; }
+
+    const termStart = (Store.data.timetable && Store.data.timetable.termStart) || '';
+    const r = IcsParse.parseICS(text, { termStart, slots: Store.ttSlots() });
+
+    if (!r.courses.length) {
+        say(`这份文件里有 ${r.events} 个日程，但没有一个能对上课程时间。` +
+            (r.warnings.length ? `（${r.warnings[0]}）` : ''), true);
+        return;
+    }
+
+    const exist = Store.ttCourses().length;
+    if (exist > 0 && !confirm(`当前已有 ${exist} 门课，导入会整张覆盖。继续？`)) return;
+
+    const n = Store.replaceCourses(r.courses);
+    renderTimetable();
+
+    const bits = [`已从 ${fileName || '文件'} 导入 ${n} 门课`];
+    if (r.warnings.length) bits.push(`有 ${r.warnings.length} 处需要你看一眼：${r.warnings[0]}`);
+    if (!termStart) bits.push('没填「学期第一周的周一」，单双周还分不开');
+    say(bits.join('；') + '。');
+}
+
+// ---- 课表粘贴导入 ---------------------------------------------------------
+//
+// 两条解析路线，先新后旧：
+//   1. TtParse：吃教务系统里 Ctrl+A 复制出来的原始文本（不要求列序）
+//   2. parseTimetable：吃「课程名,星期,开始节,结束节,地点,教师,周次」这种整理好的表
+// 先试 1，认不出再退回 2——老格式的老用户不该因为升级突然导不进来。
+//
+// 为什么中间要加一道「预览」：宽容解析一定会认错（把地点当课名、把周三当周二）。
+// 直接覆盖导入的话，用户要等课表显示出来才发现不对，还得重来一遍。
+// 先把认出来的课摆出来给人核对，错的一眼就能看见。
+let ttPending = null;
+
+const ttEsc = (s) => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+function previewTimetableText() {
+    const ta = document.getElementById('tt-paste');
+    const tip = document.getElementById('tt-import-tip');
+    const box = document.getElementById('tt-preview');
+    const text = ta ? ta.value : '';
+
+    const say = (msg, bad) => {
+        if (!tip) return;
+        tip.style.color = bad ? 'var(--accent)' : '';
+        tip.textContent = msg;
+    };
+
+    if (!text.trim()) { say('先把课表粘进来。', true); return; }
+
+    let r = { courses: [], failed: [], mode: '' };
+    if (window.TtParse) r = TtParse.parse(text, { slots: Store.ttSlots() });
+
+    if (!r.courses.length) {
+        const old = parseTimetable(text);
+        if (old.list.length) r = { courses: old.list, failed: old.skipped, mode: 'csv' };
+    }
+
+    if (!r.courses.length) {
+        if (box) box.style.display = 'none';
+        ttPending = null;
+        say('一行都没认出来。确认复制的是课表本身，不是登录页、导航栏或通知栏。', true);
+        return;
+    }
+
+    ttPending = r.courses;
+    renderTtPreview(r);
+    say('先核对下面这些课，对得上再点导入。');
+}
+
+function renderTtPreview(r) {
+    const box = document.getElementById('tt-preview');
+    const list = document.getElementById('tt-preview-list');
+    const count = document.getElementById('tt-preview-count');
+    const mode = document.getElementById('tt-preview-mode');
+    const badBox = document.getElementById('tt-preview-bad');
+    if (!box || !list) return;
+
+    const MODE = { grid: '按整页课表读的', line: '按行读的', csv: '按分列表读的' };
+    if (count) count.textContent = String(r.courses.length);
+    if (mode) mode.textContent = MODE[r.mode] || '';
+
+    const slots = Store.ttSlots();
+    const startOf = (no) => {
+        const s = slots.find((x) => Number(x.no) === Number(no));
+        return s ? s.start : '';
+    };
+
+    list.innerHTML = r.courses.map((c) => {
+        const bits = [
+            WEEKDAY_NAMES[(Number(c.weekday) || 1) - 1],
+            `${c.from}${Number(c.to) > Number(c.from) ? '-' + c.to : ''} 节`,
+        ];
+        const st = startOf(c.from);
+        if (st) bits.push(st);
+        if (c.place) bits.push(c.place);
+        if (c.teacher) bits.push(c.teacher);
+        if (c.weeks) bits.push(c.weeks + ' 周');
+
+        return '<div class="tt-preview-row">'
+            + '<b>' + ttEsc(c.name) + '</b>'
+            + '<span>' + ttEsc(bits.join(' · ')) + '</span>'
+            + '</div>';
+    }).join('');
+
+    if (badBox) {
+        if (r.failed && r.failed.length) {
+            badBox.style.display = '';
+            badBox.innerHTML = '有 ' + r.failed.length + ' 行没认出来，导入时会跳过：'
+                + r.failed.slice(0, 6).map((t) => '<code>' + ttEsc(t) + '</code>').join('');
+        } else {
+            badBox.style.display = 'none';
+            badBox.innerHTML = '';
+        }
+    }
+
+    box.style.display = '';
+}
+
+function confirmTtImport() {
+    if (!ttPending || !ttPending.length) return;
+
+    const tip = document.getElementById('tt-import-tip');
+    const exist = Store.ttCourses().length;
+    if (exist > 0 && !confirm(`当前已有 ${exist} 门课，导入会整张覆盖。继续？`)) return;
+
+    const n = Store.replaceCourses(ttPending);
+    ttPending = null;
+
+    const box = document.getElementById('tt-preview');
+    if (box) box.style.display = 'none';
+    renderTimetable();
+    if (tip) { tip.style.color = ''; tip.textContent = `已导入 ${n} 门课。`; }
+}
+
+function cancelTtImport() {
+    ttPending = null;
+    const box = document.getElementById('tt-preview');
+    if (box) box.style.display = 'none';
+    const tip = document.getElementById('tt-import-tip');
+    if (tip) { tip.style.color = ''; tip.textContent = '改好再点「解析看看」。'; }
+}
+
+// ---------------------------------------------------------------
+// 从教务课表页拉全学期
+//
+// 背景：教务改版后没有独立课表页，油猴那个导出脚本依附的 DOM 没了。
+// 但页面背后还在调一个按天返回的日程接口，于是改成"在用户自己的
+// 浏览器里跑一段脚本，把接口逐天拉一遍"。
+//
+// 三条边界：
+//   1. 不碰账号密码。脚本跑在用户已登录的会话里，应用只接收最后那份 CSV。
+//   2. 接口地址是武大的，别的学校用不了——所以界面上标了"武大"。
+//   3. 学期第一天必须由用户填，否则日期换算成周次全是错的。
+// ---------------------------------------------------------------
+
+/** 学期第一周周一的 UTC 毫秒；没填或填错返回 0 */
+function ttStartMs() {
+    const d = String((Store.data.timetable && Store.data.timetable.termStart) || '').trim();
+    if (!d) return 0;
+    const t = Date.parse(d + 'T00:00:00Z');
+    return Number.isNaN(t) ? 0 : t;
+}
+
+// 生成给 Console 用的脚本。
+//
+// 里面的正则和换行都写成双反斜杠：这段文本本身是模板字符串，
+// 单写 \d 会被外层吃掉变成 d，跑起来就是个哑炮。
+function buildTtFetchScript() {
+    const slotMap = {};
+    Store.ttSlots().forEach((s) => { slotMap[s.start] = Number(s.no); });
+    const wdMap = {
+        '星期一': 1, '星期二': 2, '星期三': 3, '星期四': 4,
+        '星期五': 5, '星期六': 6, '星期日': 7, '星期天': 7,
+    };
+
+    return `(async () => {
+  const START = ${ttStartMs()};
+  const SLOT = ${JSON.stringify(slotMap)};
+  const WD = ${JSON.stringify(wdMap)};
+  const API = "/whdxSchedule/getScheduleData";
+  const STAMP = "${new Date().toISOString().slice(0, 10)}";
+
+  // CSV 转义。课名里真有带逗号的（"高等数学(上), 强化班"），
+  // 原来直接 join(",")，一个逗号就能把那行之后的列全部错开一格，
+  // 导进应用时教室会变成周次、教师会变成教室
+  const csvCell = v => {
+    const s = String(v == null ? "" : v).replace(/[\\r\\n]+/g, " ");
+    return /[",]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const csvLine = arr => arr.map(csvCell).join(",");
+
+  const docs = [document];
+  document.querySelectorAll("iframe").forEach(f => { try { docs.push(f.contentDocument); } catch (e) {} });
+
+  // 从页面上的课程块读「上几节」。接口没有这个字段，只能靠页面。
+  //
+  // 卡片上写着「6-17周，3节」——跨度是明文。难的是「哪张卡对应哪一段记录」。
+  //
+  // 前三版分别试过：按表头认列（页面别处的「周X」把列宽算小，全线失配）、
+  // 按左列「N节」行标认行（教务页的行标不是纯文字，一个都没认到）、
+  // 按「课名+教室+周次区间」配（两门高数这四项全同，分不开）。
+  // 三次都栽在同一件事上：依赖页面上的**文字**。文字会变，几何不会。
+  //
+  // 这次只用一条几何事实：**卡片高度 = 节数 × 行高**。
+  // 课表是网格，行横竖对齐，所以
+  //   行高 = 中位数(卡片高度 / 卡片上写的节数)
+  //   某张卡的行号 = 组内最上面那张卡的行号 + round(纵向距离 / 行高)
+  // 行号对上记录的起始节，跨度就定了。不要表头，也不要行标。
+  const cards = [];
+  docs.forEach(doc => doc.querySelectorAll("h3[title]").forEach(h => {
+    // 向上找「只含这一门课」的那层。
+    // 原来取「第一个含『N-M周，K节』的祖先」，若课块没有独立包裹元素，
+    // 第一个命中的祖先可能是整行甚至整张表，textContent 里第一个
+    // 「N-M周，K节」属于隔壁那门课 —— 跨度就张冠李戴。
+    // 现在要求这一层里该模式只出现一次；出现两次以上说明越界，不吃这张卡。
+    let box = null, p = h.parentElement;
+    for (let i = 0; i < 8 && p; i++, p = p.parentElement) {
+      const t = p.textContent || "";
+      const n = (t.match(/\\d+-\\d+周，\\d+节/g) || []).length;
+      if (n === 1) { box = p; break; }
+      if (n > 1) break;
+    }
+    if (!box) return;
+    const txt = box.textContent.replace(/\s+/g, " ");
+    const m = txt.match(/(\\d+)-(\\d+)周，(\\d+)节(?:\\s*，\\s*(\\S+))?/);
+    if (!m) return;
+    const br = box.getBoundingClientRect();
+    if (br.height <= 0 || br.width <= 0) return;
+    cards.push({
+      name: (h.getAttribute("title") || "").trim(),
+      addr: (m[4] || "").trim(),
+      span: +m[3], w1: +m[1], w2: +m[2],
+      top: br.top, h: br.height, w: br.width, cx: br.left + br.width / 2
+    });
+  }));
+
+  // 行高：卡片高度 ÷ 它写的节数。同一张课表里所有卡片的这个比值都该相等，
+  // 因为它就是「一节课画多高」。取中位数当基准。
+  //
+  // 顺带能校验卡上写的节数：比值明显偏大说明块占的行比写的节数多，用块高
+  // 反推更准。只在比值够集中时才敢校——散得厉害说明各块内边距不统一，反推会乱。
+  const rat = cards.map(c => c.h / c.span).filter(v => isFinite(v) && v > 6);
+  let rowH = 0, rowHsg = 0;
+  if (rat.length >= 3) {
+    const s = rat.slice().sort((a, b) => a - b);
+    rowH = s[Math.floor(s.length / 2)];
+    rowHsg = (s[s.length - 1] - s[0]) / rowH;
+  }
+  const spanFixed = [];
+  // 门槛 0.6：一张卡写错就足以让 max/min 到 1.5，太紧等于永远不校；
+  // 太松（>1）又会把「块高随文字行数变」的页面当成网格去算，反而改坏
+  if (rowH > 0 && rowHsg <= 0.6) {
+    cards.forEach(c => {
+      const byH = Math.max(1, Math.round(c.h / rowH));
+      if (byH !== c.span) {
+        spanFixed.push(c.name + " 页面写 " + c.span + " 节 / 块高 " + byH + " 行 → 取 " + byH);
+        c.span = byH;
+      }
+    });
+  }
+
+  // 这门课在页面上只有一种跨度时直接用它，不必等记录（记录还没拉）。
+  const spanAny = {};
+  (() => {
+    const by = {};
+    cards.forEach(c => (by[c.name] = by[c.name] || []).push(c.span));
+    Object.keys(by).forEach(n => { if (by[n].every(v => v === by[n][0])) spanAny[n] = by[n][0]; });
+  })();
+
+  const dayName = n => "周" + "一二三四五六日".charAt(n - 1);
+  if (cards.length) {
+    console.log("页面读到 " + cards.length + " 个课程块"
+      + (rowH ? "，按块高算出每节 " + Math.round(rowH) + "px" : "，没能算出每节多高")
+      + (spanFixed.length ? "；" + spanFixed.length + " 个块的节数按块高校正过" : ""));
+    if (!rowH) console.log("★ 块高和卡上写的节数对不上，算不出每节多高，同名课的跨度只能按唯一值猜");
+  } else {
+    console.log("★ 页面上没有课程块。把课表翻到有课的一周再跑一次，否则跨度只能按 2 节算。");
+  }
+
+  const post = (date, dt) => fetch(API, {
+    method: "POST", credentials: "include",
+    headers: { "Content-Type": "application/json; charset=UTF-8", "X-Requested-With": "XMLHttpRequest" },
+    body: JSON.stringify({ searchTitle: "", type: 1, priority: null, dateType: dt || 1, date })
+  }).then(r => {
+    // 4xx/5xx 也要当失败：被限流返回 429 时 fetch 不会 reject，
+    // 不查 r.ok 就会当成「那天没课」，静默漏掉一整周
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  });
+
+  // 一次请求带重试。校园网丢包会让某一天静默消失，表现成「课表少一块」，
+  // 而且事后看不出是漏了还是本来没课。所以失败要重试，最后还要报出来。
+  let failed = 0;
+  const once = async (ds, dt) => {
+    for (let t = 0; t < 3; t++) {
+      try { return await post(ds, dt); } catch (e) {
+        if (t === 2) { failed++; return null; }
+        await new Promise(r => setTimeout(r, 400 * (t + 1)));
+      }
+    }
+    return null;
+  };
+
+  const seen = {};
+  // 丢掉的记录要记账。静默丢弃是「课表少一块」最隐蔽的来源：
+  // 用户只看到少了一门课，看不出是接口没给、是类型不对，还是时间对不上作息表。
+  const skipped = { icon: {}, slot: [], noDate: 0 };
+
+  const push = day => {
+    const wd = WD[day.week] || 0;
+    (day.whdxScheduleVoList || []).forEach(x => {
+      if (x.iconName !== "课程") {
+        const k = x.iconName || "（空）";
+        skipped.icon[k] = (skipped.icon[k] || 0) + 1;
+        return;
+      }
+      const hm = (x.beginHour || "").slice(0, 5);
+      let slot = SLOT[hm];
+      if (!slot && hm) {
+        // 时间不在作息表里（比如 18:35）时按最近的一节对齐，不整条丢掉。
+        // 差 15 分钟以上就不认了——那可能根本不是正课
+        const toMin = s => { const m = /^(\\d{1,2}):(\\d{2})$/.exec(s || ""); return m ? +m[1] * 60 + +m[2] : -1; };
+        const t = toMin(hm);
+        let best = 0, bd = 99;
+        Object.keys(SLOT).forEach(k => { const d = Math.abs(toMin(k) - t); if (d < bd) { bd = d; best = SLOT[k]; } });
+        if (t >= 0 && bd <= 15) {
+          slot = best;
+          if (skipped.slot.indexOf(hm) < 0) skipped.slot.push(hm);
+        }
+      }
+      if (!slot || !wd) return;
+      const name = (x.title || "").trim(), addr = (x.address || "").trim();
+      const teacher = (x.describeContent || "").replace(/^授课老师：/, "").trim();
+      const k = [name, addr, slot, wd, teacher].join("|");
+      if (!seen[k]) seen[k] = { name, addr, slot, wd, teacher, weeks: new Set() };
+      const wk = Math.floor((new Date(x.date + "T00:00:00Z") - START) / 604800000) + 1;
+      if (wk > 0 && wk < 30) seen[k].weeks.add(wk);
+      else skipped.noDate++;
+    });
+  };
+
+  const DAY = 86400000;
+  const dayStr = ms => new Date(ms).toISOString().slice(0, 10);
+
+  // 先探几发，看接口一次给几天。
+  //
+  // 只探一周不够：学期初那几周可能一节课都没有（军训、未开课），
+  // data 是空的，就会被误判成「一次只回一天」，然后退回 126 次逐天拉，
+  // 白白多花一倍时间。隔四周探三次，任一次回来超过一天就按周拉。
+  //
+  // 第四个探测是顺手试的 dateType=2：有的教务版本按周或按整学期返回，
+  // 对上了就把 126 次压成 1~18 次。猜错了只多花一个来回，
+  // 回来的东西照样要过 iconName 和节次表两道筛，不会污染结果。
+  const spanDays = j => {
+    const ds = (j && j.data || []).map(d => Date.parse((d.date || "") + "T00:00:00Z")).filter(Number.isFinite);
+    if (!ds.length) return 0;
+    return Math.round((Math.max(...ds) - Math.min(...ds)) / DAY) + 1;
+  };
+
+  let step = 1, dt = 1, whole = null;
+  const probeDates = [0, 4, 8].map(w => dayStr(START + w * 7 * DAY));
+  const probeRes = await Promise.all([
+    ...probeDates.map(p => once(p, 1)),
+    once(probeDates[2], 2)
+  ]);
+  probeRes.slice(0, 3).forEach(p => {
+    if (!p) return;
+    (p.data || []).forEach(push);
+    if (spanDays(p) > 1) step = 7;
+  });
+  const pWeek = probeRes[3];
+  // 认 dateType=2 之前先验一把：同一个日期，宽查询的结果必须把窄查询的课
+  // 「全都包含」才算数。不然万一 dateType=2 是「查考试安排」之类的东西，
+  // 它也会返回一堆带日期的记录，脚本却拿它当整周课表用——整张课表都会空。
+  const keysOf = j => {
+    const out = [];
+    ((j && j.data) || []).forEach(d => (d.whdxScheduleVoList || []).forEach(x => {
+      if (x.iconName !== "课程") return;
+      out.push([x.date, (x.beginHour || "").slice(0, 5), x.title].join("|"));
+    }));
+    return out;
+  };
+  if (spanDays(pWeek) >= 7) {
+    const narrow = keysOf(probeRes[2]);
+    const wide = new Set(keysOf(pWeek));
+    const cover = narrow.length && narrow.every(k => wide.has(k));
+    if (cover && spanDays(pWeek) >= 100) whole = pWeek;      // 一次给整学期
+    else if (cover) { step = 7; dt = 2; }                    // 一次给一周
+  }
+
+  const total = whole ? 0 : (step > 1 ? 18 : 126);
+  if (whole) (whole.data || []).forEach(push);
+
+  console.log(whole
+    ? "接口一次返回整学期，1 次拿完"
+    : step > 1
+      ? "接口一次返回整周，按周拉 " + total + " 次"
+      : "接口一次只返回一天，按天拉 " + total + " 次；校园网要几十秒，这期间别关标签页");
+
+  const q = [];
+  for (let i = 0; i < total; i++) q.push(dayStr(START + i * step * DAY));
+
+  const t0 = Date.now();
+  let done = 0;
+  const tick = total >= 100 ? 20 : 5;
+  const worker = async () => {
+    while (q.length) {
+      const ds = q.shift();
+      const j = await once(ds, dt);
+      if (j) (j.data || []).forEach(push);
+      done++;
+      if (done % tick === 0 || done === total) {
+        console.log("已拉 " + done + "/" + total + "，" + ((Date.now() - t0) / 1000).toFixed(1) + " 秒");
+      }
+    }
+  };
+  // 并发：周模式一次就是一周，4 条足够；日模式要拉 126 次，拉到 24 条。
+  // 浏览器对同源 HTTP/1.1 只放 6 条连接，但现代教务站多是 HTTP/2，
+  // 多路复用下这个数才真正生效。上一版 12 条在校园网跑出 52 秒，
+  // 说明瓶颈是「每个请求的往返」而不是服务器算不动，加并发才有效。
+  // 真被限流时 once() 会重试，最后还会报出来。
+  const CONC = step > 1 ? 6 : 24;
+  await Promise.all(Array.from({ length: CONC }, () => worker()));
+
+  // 有课的周次集合 → 区间。断开的段分开输出（前端一批、后八周换老师），
+  // 因为一门课在不同周次段就是两个块，合起来会把教师搞错。
+  const segsOf = set => {
+    const a = [...set].sort((x, y) => x - y);
+    if (!a.length) return [];
+    const out = []; let st = a[0], p = a[0];
+    for (let i = 1; i < a.length; i++) {
+      if (a[i] === p + 1) { p = a[i]; continue; }
+      out.push([st, p]); st = p = a[i];
+    }
+    out.push([st, p]);
+    return out.map(([x, y]) => {
+      if (x === y) return "" + x;
+      const all = []; for (let i = x; i <= y; i++) all.push(i);
+      if (all.length > 3 && all.every(i => i % 2 === 1)) return x + "-" + y + "单";
+      if (all.length > 3 && all.every(i => i % 2 === 0)) return x + "-" + y + "双";
+      return x + "-" + y;
+    });
+  };
+
+  // 跨度索引：name|起始节 → 节数。
+  //
+  // 同一门课在页面上有几张卡（周一一个块、周三一个块），按纵向位置从上到下排；
+  // 记录的起始节从小到大排；最上面那张卡就是这门课最早的那个时段。
+  // 每往下一行就是往下一节，用 round(纵向距离 / 行高) 换算。
+  //
+  // 用这一条能分开「课名、教室、教师、周次全都一样」的两门高数——
+  // 它们唯一的区别就是画在课表的第 1 行还是第 3 行。
+  // 也只有这样「第 5 周周六补课」那种调课记录能拿到正确跨度：
+  // 它起始节和周三那次相同，就跟着周三那张卡走。
+  const spanMap = {};      // name|slot -> span
+  const spanDiag = [];
+  (() => {
+    const byName = {};
+    cards.forEach(c => (byName[c.name] = byName[c.name] || []).push(c));
+    Object.keys(byName).forEach(name => {
+      const cs = byName[name].slice().sort((a, b) => a.top - b.top);
+      const uq = [];
+      cs.forEach(c => { if (uq.indexOf(c.span) < 0) uq.push(c.span); });
+      if (uq.length === 1 || !rowH) return;   // 只有一种跨度，不用分
+      const slots = [];
+      Object.values(seen).forEach(o => { if (o.name === name && slots.indexOf(o.slot) < 0) slots.push(o.slot); });
+      slots.sort((a, b) => a - b);
+      if (!slots.length) return;
+      const top0 = cs[0].top, s0 = slots[0];
+      cs.forEach(c => {
+        const hat = s0 + Math.round((c.top - top0) / rowH);
+        let best = slots[0], bd = Infinity;
+        slots.forEach(sl => { const d = Math.abs(sl - hat); if (d < bd) { bd = d; best = sl; } });
+        spanMap[name + "|" + best] = c.span;
+        spanDiag.push(name + " 第" + best + "节起 → " + c.span + "节");
+      });
+    });
+  })();
+
+  const lines = [];
+  const noSpan = [];
+  // 跨度是把三节的课写成两节、还是把两节的写成三节的唯一开关，
+  // 所以把「每一段用了哪个跨度」摊开来打一遍，用户核对时不用猜。
+  const spanNote = [];
+  Object.values(seen).forEach(o => {
+    segsOf(o.weeks).forEach(w => {
+      // 先查「课名 + 起始节」（同名课画在不同行时用得上），再退到「唯一跨度」。
+      // 都给不出就按 2 节算，但要记下来明说——绝不假装知道。
+      let span = spanMap[o.name + "|" + o.slot] || spanAny[o.name] || 0;
+      if (!span) { span = 2; if (noSpan.indexOf(o.name) < 0) noSpan.push(o.name); }
+      if (span >= 3) spanNote.push(dayName(o.wd) + " 第" + o.slot + "-" + (o.slot + span - 1) + "节 " + o.name);
+      lines.push(csvLine([o.name, o.wd, o.slot, o.slot + span - 1, o.addr, o.teacher, w]));
+    });
+  });
+  if (spanDiag.length) console.log("同名课按「画在第几行」分的跨度（核对一下）：\\n  " + spanDiag.join("\\n  "));
+  if (spanNote.length) console.log("三节及以上的课（核对一下对不对）：\\n  " + spanNote.join("\\n  "));
+
+  const csv = lines.join("\\r\\n");
+  console.log("===== " + lines.length + " 行 =====");
+  console.log(csv);
+
+  // 交付：先试剪贴板，不行就下载文件。
+  //
+  // 上一版三条复制路径全失败，原因不是权限没开：
+  //   · copy() 是 Console 的临时作用域函数，包在 async 里常常根本取不到；
+  //   · navigator.clipboard.writeText / execCommand 都要「用户手势」，
+  //     而走到这里已经 await 了半分钟，手势早就过期了。
+  // 下载不需要手势，所以它才是稳的那条。
+  let how = "";
+  const ways = [
+    ["copy()", () => { if (typeof copy !== "function") throw new Error("no copy"); copy(csv); }],
+    ["剪贴板", () => navigator.clipboard.writeText(csv)],
+    ["下载文件", () => {
+      // BOM 只加在下载的文件头上，不加进 csv 变量：
+      // 剪贴板那条路是把 csv 原样粘进应用的粘贴框，前面多一个看不见的
+      // U+FEFF 会粘在第一门课的课名上，解析出来课名就多了个怪字符
+      const blob = new Blob(["\\ufeff" + csv], { type: "text/csv;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "课表-" + STAMP + ".csv";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
+    }],
+  ];
+  for (const [name, fn] of ways) {
+    try { await fn(); how = name; break; } catch (e) {}
+  }
+
+  if (failed) console.log("⚠ 有 " + failed + " 次请求重试后仍然失败，那几天可能缺课。建议再跑一次。");
+  const icons = Object.keys(skipped.icon);
+  if (icons.length) {
+    console.log("ℹ 另有 " + icons.map(k => k + "×" + skipped.icon[k]).join("、") + " 条不是「课程」类型，没导进来");
+  }
+  if (skipped.slot.length) console.log("ℹ 这几个上课时间不在作息表里，已按最近的一节对齐：" + skipped.slot.join("、"));
+  if (skipped.noDate) console.log("ℹ 有 " + skipped.noDate + " 条记录没有日期，算不出第几周，跳过了");
+  if (noSpan.length) {
+    console.log("⚠ 这几门课算不出「上几节」，先按 2 节填：" + noSpan.join("、")
+      + "。页面上没有它的块，或者它自己画的块高和卡上写的节数对不上——"
+      + "把课表翻到这门课有课的那一周再跑一次，通常就好了。");
+  }
+  console.log(how === "下载文件"
+    ? "✓ 已生成课表文件（在浏览器下载里），回应用点「选文件导进来」"
+    : how
+      ? "✓ 已复制 " + lines.length + " 行（走 " + how + "），回应用点「粘贴结果并解析」"
+      : "✗ 自动交付都没成功。请手动选中上面 ===== 之后的那段，粘到应用的粘贴框里");
+})();`;
+}
+
+function ttFetchSay(msg, bad) {
+    const tip = document.getElementById('tt-fetch-tip');
+    if (!tip) return;
+    tip.style.color = bad ? 'var(--accent)' : '';
+    tip.textContent = msg;
+}
+
+// 打开教务系统。
+//
+// 走主进程的白名单：页面只递一个 'edu'，网址在主进程里写死。
+// 用系统默认浏览器而不是应用内窗口——接下来要在 DevTools 的 Console 里
+// 粘脚本，用户熟悉的是自己浏览器的 F12；应用内窗口还得再教一遍怎么开 devtools。
+//
+// 失败不抛异常，只把原因写在那行提示里：这个按钮的位置在卡片最上面，
+// 报错弹窗会挡住下面的步骤说明，反而看不清
+async function openEdu() {
+    const h = window.host;
+    if (!h || typeof h.openUrl !== 'function') {
+        ttFetchSay('这个版本没有打开浏览器的能力。手动在浏览器里访问 zhlj.whu.edu.cn 也行。', true);
+        return;
+    }
+    let r;
+    try {
+        r = await h.openUrl('edu');
+    } catch (e) {
+        r = { ok: false, reason: 'error' };
+    }
+    if (r && r.ok) {
+        ttFetchSay('已在浏览器打开教务系统。登录后进「课表」，翻到有课的那一周，回来点「复制抓取脚本」。');
+    } else if (r && r.reason === 'unknown') {
+        ttFetchSay('这个版本不认识「教务」这个地址，可能装的是旧版。手动访问 zhlj.whu.edu.cn 即可。', true);
+    } else {
+        ttFetchSay('系统没让打开浏览器。手动访问 zhlj.whu.edu.cn 即可。', true);
+    }
+}
+
+// 打开 / 复制扩展目录。装扩展没法绕开浏览器的开发者模式，
+// 这两步能省的是"在磁盘里翻到那个文件夹"
+async function openExtFolder() {
+    const h = window.host;
+    const tip = document.getElementById('ext-tip');
+    const say = (t, bad) => {
+        if (!tip) return;
+        tip.textContent = t;
+        tip.style.color = bad ? 'var(--accent)' : '';
+    };
+    if (!h || typeof h.extPath !== 'function') {
+        say('这个版本没有打开文件夹的能力，手动找应用目录下的 extension 文件夹', true);
+        return;
+    }
+    let r;
+    try {
+        r = await h.extPath('open');
+    } catch (e) {
+        r = { ok: false, reason: 'error' };
+    }
+    if (r && r.ok) {
+        say('已打开。地址栏输入 chrome://extensions，开开发者模式，点「加载已解压的扩展程序」选这个文件夹');
+    } else if (r && r.reason === 'missing') {
+        say('没找到 extension 文件夹。源码版才有，打包版在 exe 同级目录下', true);
+    } else {
+        say('系统没让打开文件夹，手动找应用目录下的 extension', true);
+    }
+}
+
+async function copyExtPath() {
+    const h = window.host;
+    const tip = document.getElementById('ext-tip');
+    const say = (t, bad) => {
+        if (!tip) return;
+        tip.textContent = t;
+        tip.style.color = bad ? 'var(--accent)' : '';
+    };
+    if (!h || typeof h.extPath !== 'function') {
+        say('这个版本没有复制路径的能力', true);
+        return;
+    }
+    let r;
+    try {
+        r = await h.extPath('copy');
+    } catch (e) {
+        r = { ok: false, reason: 'error' };
+    }
+    if (r && r.ok) {
+        say('路径已复制，粘到「加载已解压的扩展程序」的地址栏里');
+    } else {
+        say('复制没成功，手动找应用目录下的 extension 文件夹', true);
+    }
+}
+
+function copyTtFetchScript() {
+    if (!ttStartMs()) {
+        ttFetchSay('先填「学期第一周的周一」——在右边「手动加一门」最下面那个日期框。不填的话脚本算不出第几周。', true);
+        const inp = document.getElementById('tt-term-start');
+        if (inp) {
+            inp.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            inp.focus();
+        }
+        return;
+    }
+
+    const s = buildTtFetchScript();
+    const ta = document.getElementById('tt-fetch-script');
+    if (ta) ta.value = s;
+
+    const fallback = () => {
+        if (ta) { ta.style.display = ''; ta.select(); }
+        ttFetchSay('自动复制被系统拦了。文本框里已经备好，按 Ctrl+C 复制。', true);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(s).then(
+            () => ttFetchSay('脚本已复制。去 Console 粘上回车，等它跑完：接口给整周时十几秒，按天拉要几十秒。'),
+            fallback
+        );
+    } else fallback();
+}
+
+function toggleTtFetchScript() {
+    const ta = document.getElementById('tt-fetch-script');
+    if (!ta) return;
+    if (ta.style.display === 'none') {
+        ta.value = buildTtFetchScript();
+        ta.style.display = '';
+    } else {
+        ta.style.display = 'none';
+    }
+}
+
+// 读剪贴板。
+//
+// 单独抽出来有两个原因：
+//   1. navigator.clipboard.readText() 在窗口没有焦点时会一直挂着不返回，
+//      界面看上去就是点了没反应。加超时，宁可提示手动复制。
+//   2. 测试里要能替换掉它，不然每次跑验证都会卡在这。
+async function readClipboardText() {
+    try {
+        return await Promise.race([
+            navigator.clipboard.readText(),
+            new Promise((r) => setTimeout(() => r(''), 2000)),
+        ]);
+    } catch (e) {
+        return '';
+    }
+}
+
+// 把脚本吐出来的文本变成课表行。
+//
+// 剪贴板、下载下来的文件、手动粘进来的三段文本，都汇到这里——逻辑只留一份，
+// 免得某条路能认、另一条路认不出。
+function applyTtFetchText(raw) {
+    // 剪贴板里可能混着脚本的日志（已拉 40/140 之类），只留课表行。
+    //
+    // 7 列是标准形态；课名里带英文逗号时会多出几段（比如「大学英语,（一）」），
+    // 原来直接判 length===7 会把整行丢掉——丢一行就是少一门课，用户还看不出来。
+    // 这里把多出来的段并回课名，其余 6 列固定。
+    const rows = String(raw || '').split(/\r?\n/).map((s) => s.trim())
+        .filter((s) => s && s.split(',').length >= 7)
+        .map((s) => {
+            const p = s.split(',');
+            if (p.length === 7) return s;
+            return [p.slice(0, p.length - 6).join(','), ...p.slice(-6)].join(',');
+        });
+
+    if (!rows.length) {
+        ttFetchSay('这段文本里没有可用的课表行。要的是脚本跑完后「=====」下面那几行，不是上面的进度日志。', true);
+        return false;
+    }
+
+    const ta = document.getElementById('tt-paste');
+    if (ta) ta.value = rows.join('\n');
+    previewTimetableText();
+    ttFetchSay(`读入 ${rows.length} 行，核对下面的预览再导入。`);
+
+    const box = document.getElementById('tt-preview');
+    if (box) box.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    return true;
+}
+
+async function pasteTtFetchResult() {
+    const raw = await readClipboardText();
+
+    if (!raw || !raw.trim()) {
+        ttFetchSay('剪贴板是空的。脚本跑完会提示「已复制」或「已生成课表文件」——复制成功就点这个按钮，下载了就点「选文件导进来」。', true);
+        return;
+    }
+
+    applyTtFetchText(raw);
+}
+
+// 从下载下来的 .csv/.txt 导入。脚本在浏览器里下载文件，比剪贴板可靠：
+// 不需要用户手势，也不会被窗口焦点影响。
+function pickTtFile() {
+    const inp = document.getElementById('tt-fetch-file');
+    if (inp) inp.click();
+}
+
+function onTtFileChange(input) {
+    const file = input && input.files && input.files[0];
+    if (!file) return;
+    input.value = '';
+    readTtFile(file);
+}
+
+function readTtFile(file) {
+    if (!file) return;
+    file.text().then((text) => {
+        if (applyTtFetchText(text)) ttFetchSay(`已从 ${file.name} 读入课表，核对预览再导入。`);
+    }).catch((e) => {
+        ttFetchSay(`这个文件读不出来：${e.message || e}`, true);
+    });
+}
+
+// 拖进来也算。拖拽比「点按钮 → 找文件」少两步，而且用户下载完
+// 文件后手就在文件管理器上。
+function onTtDrop(e) {
+    e.preventDefault();
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) readTtFile(f);
+}
+
+function fillTimetableSample() {
+    const ta = document.getElementById('tt-paste');
+    if (!ta) return;
+    // 示例用教务系统复制出来的样子，不是整理好的 CSV——
+    // 给一份本来就整齐的示例，用户看不出这个框到底能有多宽容
+    ta.value = [
+        '高等数学(上)\t[01-16周][星期一][第1-2节][教三楼201]\t张伟',
+        '大学物理\t[01-16周][星期三][第3-4节][教二楼105]\t李娜',
+        '电路分析\t[01-16周][星期二][第1-2节][教一302]\t王强',
+        '线性代数\t[01-08周][星期二][第5-6节][教三楼108]\t赵敏',
+        '大学英语\t[01-16周][星期三][第3-4节][外语楼201]\t',
+        '信号与系统\t[01-16周][星期四][第1-2节][教二210]\t陈刚',
+        '电路实验\t[03-14周][星期五][第5-8节][实验楼B203]\t',
+    ].join('\n');
+    const tip = document.getElementById('tt-import-tip');
+    if (tip) { tip.textContent = '示例已填入，点「解析看看」验证一下。'; tip.style.color = ''; }
+    const box = document.getElementById('tt-preview');
+    if (box) box.style.display = 'none';
+    ttPending = null;
+}
+
+function addCourseFromForm() {
+    const g = (id) => document.getElementById(id);
+    const name = (g('tt-name').value || '').trim();
+    if (!name) {
+        g('tt-name').focus();
+        showModal('还差个课名', '<p>「手动加一门」第一格写上课名，比如「高等数学」，再点「加入课表」。</p>');
+        return;
+    }
+
+    Store.addCourse({
+        name,
+        weekday: Number(g('tt-weekday').value),
+        from: Number(g('tt-from').value),
+        to: Number(g('tt-to').value),
+        place: (g('tt-place').value || '').trim(),
+        weeks: (g('tt-weeks').value || '').trim(),
+    });
+
+    g('tt-name').value = '';
+    g('tt-place').value = '';
+    renderTimetable();
+}
+
+function deleteCourse(id) {
+    Store.removeCourse(id);
+    renderTimetable();
+}
+
+function clearTimetable() {
+    const n = Store.ttCourses().length;
+    if (!n) return;
+    if (!confirm(`清空全部 ${n} 门课？这个操作不可撤销。`)) return;
+    Store.replaceCourses([]);
+    renderTimetable();
+}
+
+function onTermStartChange(el) {
+    Store.setTermStart(el.value);
+    renderTimetable();
+    renderBestHours();
+}
+
+/** 分心去向的显示名：有域名就写域名，没有就把进程名换成中文 */
+function placeLabel(item) {
+    if (!item) return '';
+    if (item.site) return item.site;
+    const app = item.app || item.key || '';
+    return (window.AppRules && AppRules.label) ? AppRules.label(app) : app;
+}
+
+function renderTop3() {
+    const list = document.getElementById('top3-list');
+    if (!list) return;
+
+    const arr = Store.topPlaces(7, 3);
+    if (arr.length === 0) {
+        list.innerHTML = '<li class="empty-tip">近 7 天没有分心记录。开始一次专注后自动记录。</li>';
+        return;
+    }
+    list.innerHTML = arr.map((item) =>
+        `<li><span>${escapeHTML(placeLabel(item))}</span><span style="color:#c84b31;">${item.count} 次</span></li>`
+    ).join('');
+}
+
+function renderCalendar() {
+    const box = document.getElementById('calendar-box');
+    if (!box) return;
+
+    const now = new Date();
+    const days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+    const todayDate = now.getDate();
+
+    // 真实打卡：某天有完成的会话才算
+    const done = new Set();
+    Store.data.sessions.forEach((s) => {
+        if (s.aborted || !s.minutes) return;
+        if (s.day && s.day.startsWith(`${now.getFullYear()}-${pad(now.getMonth() + 1)}`)) {
+            done.add(Number(s.day.split('-')[2]));
+        }
+    });
+
+    let html = '';
+    for (let i = 1; i <= days; i++) {
+        const c = done.has(i);
+        const isToday = i === todayDate;
+        html += `<div style="border:1px solid ${c ? '#c84b31' : isToday ? '#b9b0a2' : '#eee'};
+            background:${c ? '#c84b31' : '#f9f9f9'};
+            color:${c ? '#fff' : '#999'};">${i}</div>`;
+    }
+    box.innerHTML = html;
+}
+
+// ---------------------------------------------------------------------------
+// 修习白皮书
+//
+// 原来是一个小弹窗，只能塞四行。这里把它铺开成一张卡片：
+// 每一项都从 Store 直接算，不乘任何"感觉系数"，导出 CSV 能逐条对上。
+// ---------------------------------------------------------------------------
+/**
+ * 白皮书的全部数字。
+ *
+ * 抽出来是因为它有两个出口：页面上的格子，和「存成图片」里的格子。
+ * 两处各算一遍迟早会算出两个数——图上写 12 次、页面上写 11 次，
+ * 用户第一眼就会发现，然后整份报告都不可信了。
+ */
+function annualStats() {
+    const done = Store.data.sessions.filter((s) => !s.aborted && s.minutes > 0);
+    if (done.length === 0) return null;
+
+    const lv = Store.level();
+    const total = lv.total;
+    const hours = (total / 60).toFixed(1);
+    const days = new Set(done.map((s) => s.day)).size;
+
+    const aborted = Store.data.sessions.filter((s) => s.aborted && s.minutes > 0).length;
+    const abortRate = Math.round((aborted / Math.max(1, done.length + aborted)) * 100);
+
+    // 最专注的一天：按当天完成分钟数取最大
+    const byDay = new Map();
+    done.forEach((s) => byDay.set(s.day, (byDay.get(s.day) || 0) + s.minutes));
+    const bestDay = [...byDay.entries()].sort((a, b) => b[1] - a[1])[0] || ['-', 0];
+
+    const bestHours = Store.bestFocusHours(1);
+    const bestHour = bestHours.length ? `${pad(bestHours[0].hour)}:00` : '样本不足';
+    const top = Store.topPlaces(7, 1)[0];
+    const reviews = Store.data.reviews.filter((r) => r.done).length;
+    const badges = Store.data.badges.length;
+    const badgeTotal = Store.badgeCatalog ? Store.badgeCatalog().length : 12;
+
+    return {
+        abortRate,
+        cells: [
+            { label: '累计专注', value: total, unit: '分钟' },
+            { label: '折合小时', value: hours, unit: '小时' },
+            { label: '有效天数', value: days, unit: '天' },
+            { label: '完成场次', value: done.length, unit: '次' },
+            // 平均每场：总时长 ÷ 场次，和上面两个数能互相验算。
+            // 12 项刚好排满长图的两列六行，不留空格
+            { label: '平均每场', value: Math.round(total / Math.max(1, done.length)), unit: '分钟' },
+            { label: '中断率', value: abortRate, unit: '%' },
+            { label: '当前等级', value: lv.name, unit: '' },
+            { label: '最专注的一天', value: bestDay[0], unit: `（${bestDay[1]} 分钟）` },
+            { label: '最稳的时段', value: bestHour, unit: '' },
+            { label: '最常分心去', value: top ? placeLabel(top) : '还没有记录', unit: top ? `（近 7 天 ${top.count} 次）` : '' },
+            { label: '复习完成', value: reviews, unit: '条' },
+            { label: '已解锁徽章', value: `${badges}/${badgeTotal}`, unit: '' },
+        ],
+    };
+}
+
+function renderAnnual() {
+    const box = document.getElementById('annual-body');
+    if (!box) return;
+
+    const st = annualStats();
+    if (!st) {
+        box.innerHTML = `<p class="empty-tip">还没有完成的专注。做完一次，这一页就会长出数字。</p>`;
+        return;
+    }
+
+    const cell = (c) => `
+        <div class="annual-item">
+            <p>${c.label}</p>
+            <b>${c.value}</b><span>${c.unit || ''}</span>
+        </div>`;
+
+    box.innerHTML = st.cells.map(cell).join('')
+        + `<p class="annual-note">这些数字全部由本地会话记录算出，没有任何一项是估的。
+            想核对：点上面的「导出 CSV」，每一场专注对应一行。
+            ${st.abortRate >= 50 ? '中断率偏高，先把单次时长压到 15 分钟试试，别硬撑 25。' : ''}</p>`;
+}
+
+// ---------------------------------------------------------------------------
+// 拖延预警
+//
+// 不用"连续 N 天未完成任务"这种判据——任务状态本身就可能没更新。
+// 用更硬的事实：连续多少天没有任何一次完成的专注。这个骗不了人。
+// ---------------------------------------------------------------------------
+function idleStreak() {
+    const keyOf = (dt) => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+    const hasDone = (k) => Store.data.sessions.some((s) => s.day === k && !s.aborted && s.minutes > 0);
+    let n = 0;
+    const d = new Date();
+    for (let i = 1; i <= 30; i++) {
+        d.setDate(d.getDate() - 1);
+        if (hasDone(keyOf(d))) break;
+        n++;
+    }
+    return n;
+}
+
+function renderPlanWarn() {
+    const box = document.getElementById('plan-warn');
+    if (!box) return;
+
+    // 新装用户不该被骂「你已经 3 天没专注了」
+    if (Store.data.sessions.length === 0) { box.innerHTML = ''; return; }
+
+    const n = idleStreak();
+    if (n < 3) { box.innerHTML = ''; return; }
+
+    box.innerHTML = `<p style="font-size:13px;line-height:1.8;color:#c84b31;margin-bottom:10px;">
+        已经连续 <b>${n}</b> 天没有完成一次专注。不用补，先做 10 分钟就算接上——
+        断掉的是节奏，不是能力。</p>`;
+}
+
+// 自定义奖励：每完成 N 个专注，把用户自己写的那句话还给他
+function checkReward() {
+    const s = Store.settings;
+    const text = String(s.rewardText || '').trim();
+    if (!text) return '';
+
+    const every = Math.max(2, s.rewardEvery || 10);
+    const done = Store.data.sessions.filter((x) => !x.aborted && x.minutes > 0).length;
+    const due = Math.floor(done / every);
+    const given = s.rewardGiven || 0;
+    if (due <= given) return '';
+
+    s.rewardGiven = due;
+    Store.save();
+    return text;
+}
+
+// ---------------------------------------------------------------------------
+// 今日诊断：打开就给一句话
+//
+// 全部由模板拼句，不调模型。理由：打开应用的第一秒不该等网络，
+// 也不该因为没填 Key 就一片空白。数据不足时只写事实，不评价。
+// ---------------------------------------------------------------------------
+function renderDailyBrief() {
+    const box = document.getElementById('daily-brief');
+    if (!box) return;
+
+    const st = Store.statsOfDay(Store.todayKey());
+    const min = st.minutes + liveFocusMinutes();
+    const goal = Store.settings.dailyGoalMin || 120;
+    const top = Store.topPlaces(7, 1)[0];
+    const plan = Store.planIds();
+    const parts = [];
+
+    if (min === 0) {
+        parts.push(`今天还没开始。目标 ${goal} 分钟，先做 15 分钟，把身子坐进椅子就够了。`);
+    } else if (min < goal) {
+        parts.push(`今天 <b>${min}</b> 分钟，离目标还差 <b>${goal - min}</b> 分钟。`);
+    } else {
+        parts.push(`今天 <b>${min}</b> 分钟，目标已经够了。剩下的时间留给复习，别再开新坑。`);
+    }
+
+    if (st.distractPerHour >= 6) {
+        parts.push(`分心率 <b>${st.distractPerHour}</b> 次／小时偏高，把手机放到看不见的地方，比靠意志力管用。`);
+    }
+    if (top && top.count >= 2) {
+        parts.push(`近 7 天分心最常去 <b>${escapeHTML(placeLabel(top))}</b>，${top.count} 次。`);
+    }
+    if (plan.length && min === 0) parts.push(`今日三件事已经排了 ${plan.length} 件，挑最轻的那件开个头。`);
+
+    box.innerHTML = parts.join(' ');
+}
+
+// ---------------------------------------------------------------------------
+// 中断归因：读用户自己选的原因，不猜
+// ---------------------------------------------------------------------------
+const ABORT_HINT = {
+    '困了': '困是生理问题，不是意志问题。把这一场挪到睡够之后的上午，比硬撑有用。',
+    '被打断': '被打断多半是时段选得不对。换到别人不会来找你的那两小时。',
+    '不想做': '不想做通常不是懒，是任务切得太大。下一次只做它的第一步，做 10 分钟就停。',
+    '计划有变': '计划有变不是失败，是重排。把它写回任务树，别留在脑子里占地方。',
+};
+
+function renderAbortInsight() {
+    const box = document.getElementById('abort-insight');
+    if (!box) return;
+
+    const from = Date.now() - 14 * 86400000;
+    const arr = Store.data.sessions.filter((s) => s.aborted && s.startedAt
+        && new Date(s.startedAt).getTime() >= from && s.reason);
+
+    if (arr.length < 3) {
+        box.innerHTML = `<p style="font-size:12px;color:var(--ink-3);line-height:1.8;">
+            中断满 3 次、并且选过原因之后，这里会给出归因。</p>`;
+        return;
+    }
+
+    const cnt = new Map();
+    arr.forEach((s) => cnt.set(s.reason, (cnt.get(s.reason) || 0) + 1));
+    const top = [...cnt.entries()].sort((a, b) => b[1] - a[1])[0];
+    const pct = Math.round((top[1] / arr.length) * 100);
+
+    box.innerHTML = `<p style="font-size:13px;line-height:1.9;color:var(--ink-2);">
+            近 14 天中断 <b>${arr.length}</b> 次，最常见的是「<b>${escapeHTML(top[0])}</b>」
+            （${top[1]} 次，${pct}%）。
+        </p>
+        <p style="font-size:13px;line-height:1.9;color:var(--ink-2);margin-top:4px;">
+            ${ABORT_HINT[top[0]] || '原因分布已经记下来了，攒够两周再回来看趋势。'}
+        </p>
+        <button class="mini-btn" style="margin-top:6px;" onclick="aiExplainAborts()">让先生说一句</button>
+        <div id="abort-ai-tip" style="font-size:13px;color:var(--ink-2);line-height:1.9;margin-top:8px;"></div>`;
+}
+
+async function aiExplainAborts() {
+    const tip = document.getElementById('abort-ai-tip');
+    if (!tip) return;
+
+    const from = Date.now() - 14 * 86400000;
+    const arr = Store.data.sessions.filter((s) => s.aborted && s.startedAt
+        && new Date(s.startedAt).getTime() >= from && s.reason);
+    if (arr.length === 0) { tip.textContent = '还没有可用的中断记录。'; return; }
+
+    tip.textContent = '正在想…';
+    const lines = arr.map((s) => `${s.reason}｜${s.minutes} 分钟｜${s.task}`).join('\n');
+    try {
+        const text = await askAI(
+            '你是学习教练。下面是用户最近两周主动记录的中断原因。用不超过三句话指出一个具体可改的点，'
+            + '不要安慰，不要罗列，不要给大道理。',
+            lines
+        );
+        tip.textContent = text;
+    } catch (e) {
+        tip.textContent = formatAIError(e);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 长文速读：摘要 / 翻译 / 讲人话
+// 复用同一条 AI 通道，不开新页面
+//
+// 2026-11-26 加文件入口。三件事要分开看：
+//   文档（pdf/docx/txt…）→ 本地抽出文字，还是走原来的文字模型，模型不用换
+//   图片 → 必须走视觉模型。文字模型收到图片会直接 400，这不是我们能绕过的
+//   粘贴的文字 → 原路径，一行没改
+// ---------------------------------------------------------------------------
+
+// 一次送给模型的字数上限。8000 是原来贴字的上限，文档动辄两三万，
+// 压到 20000：glm-4-flash 的上下文放得下，输出质量也还没明显塌
+const DIGEST_MAX = 20000;
+
+// 当前挂在结果上的文件。null = 走粘贴文字那条路
+let digestFile = null;
+
+function digestSetTip(html, isError) {
+    const tip = document.getElementById('digest-file-tip');
+    if (!tip) return;
+    if (!html) { tip.style.display = 'none'; tip.innerHTML = ''; return; }
+    tip.style.display = 'flex';
+    tip.style.color = isError ? 'var(--accent)' : '';
+    tip.innerHTML = html;
+}
+
+/** 挂了文件 / 没挂文件，这块区域长得不一样，class 和按钮文案一起换 */
+function digestSetFileState(has) {
+    const drop = document.getElementById('digest-drop');
+    if (drop) drop.classList.toggle('has-file', has);
+    const btn = document.getElementById('digest-pick-btn');
+    if (btn) btn.textContent = has ? '换一个' : '选文件';
+}
+
+function clearDigestFile() {
+    digestFile = null;
+    digestSetTip('');
+    digestSetFileState(false);
+}
+
+function fmtSize(n) {
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+    if (n >= 1024) return Math.round(n / 1024) + ' KB';
+    return n + ' 字节';
+}
+
+/** 解析结果 → 界面上的那一行提示 */
+function digestShowFile(r) {
+    if (!r.ok) {
+        digestFile = null;
+        digestSetFileState(false);
+        digestSetTip(`<b>读不了</b> <span class="meta">${escapeHTML(r.name || '')}</span>　${escapeHTML(r.message || '')}`
+            + `<button class="mini-btn" onclick="clearDigestFile()">知道了</button>`, true);
+        return;
+    }
+
+    digestFile = r;
+    digestSetFileState(true);
+    const meta = r.kind === 'image'
+        ? `${r.width}×${r.height} · 需要能看图的模型`
+        : (r.pages ? `${r.pages} 页 · ` : '') + `${(r.text || '').length} 字`;
+    const kindName = { pdf: 'PDF', docx: 'Word', image: '图片' }[r.kind] || '文本';
+
+    digestSetTip(`<div class="digest-file-main"><b>${escapeHTML(r.name)}</b>`
+        + `<span class="meta">${kindName} · ${fmtSize(r.size)} · ${meta}</span></div>`
+        + `<button class="mini-btn" onclick="clearDigestFile()">去掉</button>`);
+}
+
+async function loadDigestFile(filePath) {
+    digestSetTip('正在读…');
+    try {
+        const r = await window.doc.read(filePath);
+        digestShowFile(r);
+    } catch (e) {
+        digestSetTip(`读取出错：${escapeHTML(String(e && e.message || e))}`, true);
+    }
+}
+
+async function pickDigestFile() {
+    if (!window.doc) { alert('请用 npm start 启动，不要直接双击 html。'); return; }
+    const r = await window.doc.pick();
+    if (!r || r.canceled) return;
+    await loadDigestFile(r.file);
+}
+
+/** 拖拽绑定。整页都要挡默认行为，否则浏览器会直接把文件当页面打开 */
+function bindDigestDnd() {
+    const drop = document.getElementById('digest-drop');
+    const panel = document.getElementById('digest-panel');
+    if (!drop || !panel) return;
+
+    const over = (on) => drop.classList.toggle('over', on);
+
+    panel.addEventListener('dragenter', (e) => { e.preventDefault(); over(true); });
+    panel.addEventListener('dragover', (e) => { e.preventDefault(); over(true); });
+    panel.addEventListener('dragleave', (e) => {
+        // 在子元素之间移动也会触发 dragleave，relatedTarget 还在面板里就不该灭
+        if (e.relatedTarget && panel.contains(e.relatedTarget)) return;
+        over(false);
+    });
+    panel.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        over(false);
+        const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (!f) return;
+        const p = window.doc && window.doc.pathOf ? window.doc.pathOf(f) : '';
+        if (!p) {
+            digestSetTip('这个文件拿不到本机路径（可能是从网页直接拖的）。先存到磁盘，再用「选文件」。', true);
+            return;
+        }
+        await loadDigestFile(p);
+    });
+
+    // 拖到页面别处时，浏览器默认会导航到那个文件，把应用整个替换掉
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('drop', (e) => e.preventDefault());
+}
+
+async function aiDigest(kind) {
+    const input = document.getElementById('digest-input');
+    const box = document.getElementById('digest-result');
+    const typed = input ? input.value.trim() : '';
+
+    const isImage = digestFile && digestFile.kind === 'image';
+    const fileText = digestFile && digestFile.kind !== 'image' ? String(digestFile.text || '').trim() : '';
+
+    if (!isImage && !fileText && !typed) {
+        if (box) {
+            box.style.display = '';
+            box.innerHTML = '<span style="color:#c84b31;">先贴一段材料，或者点上面的「选文件」。</span>';
+        }
+        return;
+    }
+
+    const sysMap = {
+        summary: '把用户给的材料压成不超过 5 条要点，每条一行，不写导语、不写总结。',
+        translate: '把材料译成简体中文。保留专业术语原文并用括号标注，不加解释、不删内容。',
+        explain: '用大一学生能听懂的话解释这段材料在讲什么，举一个具体例子，不超过 200 字。',
+    };
+    const what = sysMap[kind] ? '' : '简洁地回答用户。';
+
+    if (box) { box.style.display = 'block'; box.textContent = '处理中…'; }
+
+    try {
+        // ---- 图片：必须视觉模型 ----
+        if (isImage) {
+            const imgSys = {
+                summary: '你在看一张学习材料的截图或照片。用不超过 5 条要点说出它讲了什么，每条一行，不写导语。看不清的地方直说看不清，不要猜。',
+                translate: '你在看一张学习材料的截图或照片。把图里的文字尽量完整地转写成简体中文，公式和符号保持原样，不加解释、不要润色。',
+                explain: '你在看一张学习材料的截图或照片。用大一学生能听懂的话解释它在讲什么，举一个具体例子，不超过 200 字。',
+            }[kind] || '你在看一张图片。用中文简洁说明它是什么。';
+
+            const content = [
+                { type: 'text', text: typed || '请看这张图。' },
+                { type: 'image_url', image_url: { url: digestFile.dataUrl } },
+            ];
+            const r = await askAI(imgSys, content);
+            if (box) box.textContent = r;
+            return;
+        }
+
+        // ---- 文档 / 粘贴文字：走文字模型 ----
+        let body = fileText || typed;
+        let note = '';
+
+        if (fileText && typed) {
+            // 文件是材料，粘贴的字当作附加问题，比默默丢掉更有用
+            body = `${fileText}\n\n（用户补充的要求：${typed}）`;
+        }
+
+        const total = body.length;
+        if (total > DIGEST_MAX) {
+            body = body.slice(0, DIGEST_MAX);
+            note = `原文 ${total} 字，这次只送了前 ${DIGEST_MAX} 字。`;
+        }
+
+        const src = fileText ? `材料来自文件「${digestFile.name}」，是程序自动抽出的文字，段落和表格可能有错行。\n\n` : '';
+        const r = await askAI(sysMap[kind] || what, src + body);
+
+        if (box) {
+            box.textContent = (note ? `（${note}）\n\n` : '') + r;
+        }
+    } catch (e) {
+        if (box) box.textContent = formatAIError(e);
+    }
+}
+
+function renderDistractionLog() {
+    const box = document.getElementById('distraction-log');
+    if (!box) return;
+
+    const all = Store.data.distractions.filter((d) => d.day === Store.todayKey());
+    // 只把「真的走神」列出来。切到 Word 写笔记、看 PDF 这些也记了，
+    // 但混在「今日分心」标题下面会让人以为自己一天走了八次神。
+    // 注意：离开电脑（kind=idle）2026-11-21 起算分心，会出现在下面这个列表里
+    const counted = all.filter((d) => d.counted !== false);
+    const neutral = all.length - counted.length;
+    const tail = neutral
+        ? `<p style="font-size:12px;color:var(--ink-3);margin-top:8px;">另有 ${neutral} 条学习记录，不计入分心。</p>`
+        : '';
+
+    if (counted.length === 0) {
+        box.innerHTML = '<p class="empty-tip">今日没有分心记录。保持住。</p>' + tail;
+        return;
+    }
+
+    box.innerHTML = counted.slice(-8).reverse().map((d) => {
+        const time = new Date(d.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+        // 离开电脑记的是几百秒，写成「360 秒」得让用户自己换算。
+        // 超过一分钟就换成分钟，和 detail 里的说法对齐
+        const sec = Number(d.seconds) || 0;
+        const dur = sec >= 60 ? `（${Math.round(sec / 60)} 分钟）` : (sec ? `（${sec} 秒）` : '');
+        // detail 里本来就有应用名（「切到 B站」），再补一个「· B站」就成了
+        // 「切到 B站（120 秒）· B站」。只有 detail 里没提到时才补
+        const appLabel = d.app && window.AppRules ? AppRules.label(d.app) : '';
+        const where = appLabel && String(d.detail || '').indexOf(appLabel) === -1
+            ? ` <span style="color:var(--ink-3);">· ${escapeHTML(appLabel)}</span>`
+            : '';
+        // 归因按钮：标过就显示标签本身（点一下能改），没标就问一次。
+        // 原来只有整场中断能选原因，单次走神只有地点没有理由
+        const why = d.why
+            ? `<button class="log-why is-set" onclick="askDistractionWhy('${d.id}')"
+                       title="标过了，点一下可以改">${escapeHTML(d.why)}</button>`
+            : `<button class="log-why" onclick="askDistractionWhy('${d.id}')"
+                       title="这一步是累了、还是被勾走的">补原因</button>`;
+        return `<div class="log-row"><span class="log-time">${time}</span>`
+            + `<span class="log-detail">${escapeHTML(d.detail || d.kind)}${dur}${where}</span>${why}</div>`;
+    }).join('') + tail;
+
+    renderWhySummary();
+}
+
+/**
+ * 今天的分心归因汇总。
+ *
+ * 没有这一行，「补原因」就只是一堆散标签——用户标完看不出有什么用，
+ * 也就不会再标。有它才有回路：标三次能看出「今天主要是累了」。
+ */
+function renderWhySummary() {
+    const box = document.getElementById('why-summary');
+    if (!box) return;
+
+    const r = Store.distractionReasons ? Store.distractionReasons(0, Store.todayKey())
+        : { items: [], tagged: 0, total: 0 };
+
+    if (!r.total) { box.innerHTML = ''; return; }
+
+    if (!r.tagged) {
+        box.innerHTML = `<p class="why-tip">今天 ${r.total} 次走神还没标原因。
+            点每条右边的「补原因」，标几次就能看出是累了，还是被哪件事勾走的。</p>`;
+        return;
+    }
+
+    const parts = r.items.map((it) => `${escapeHTML(it.why)} <b>${it.count}</b>`).join(' · ');
+    const rest = r.total - r.tagged;
+    box.innerHTML = `<p class="why-line">今天 ${r.total} 次走神，标了 ${r.tagged} 次：${parts}`
+        + (rest > 0 ? `<span class="why-rest">（还有 ${rest} 条没标）</span>` : '')
+        + '</p>';
+}
+
+function askDistractionWhy(id) {
+    const ev = Store.data.distractions.find((x) => x.id === id);
+    if (!ev) return;
+
+    const sec = Number(ev.seconds) || 0;
+    const dur = sec >= 60 ? `（${Math.round(sec / 60)} 分钟）` : (sec ? `（${sec} 秒）` : '');
+    const opts = (Store.DISTRACT_WHY || []).map((w) =>
+        `<button type="button" onclick="pickDistractionWhy('${id}','${w}')">${w}</button>`
+    ).join('');
+
+    showModal('这次为什么走了神', `
+        <p style="font-size:14px;">${escapeHTML(ev.detail || '一次分心')}${dur}</p>
+        <p style="font-size:13px;color:#666;margin:12px 0 10px;">选一个最接近的。不选也行——
+            归因是给你自己看的，不是交作业。</p>
+        <div class="btn-group">${opts}</div>
+        ${ev.why ? `<p style="margin-top:12px;"><button class="mini-btn"
+            onclick="pickDistractionWhy('${id}','')">清掉这个标签</button></p>` : ''}
+    `);
+}
+
+function pickDistractionWhy(id, why) {
+    Store.setDistractionWhy(id, why);
+    closeModal();
+    renderDistractionLog();
+}
+
+// ===========================================================================
+// 成长系统
+// ===========================================================================
+function renderGrowth() {
+    const lv = Store.level();
+    const streak = Store.data.streak;
+
+    const set = (id, v) => { const e = document.getElementById(id); if (e) e.innerText = v; };
+    set('streak-days', streak.days);
+    set('level-name', lv.name);
+    set('level-total', lv.total);
+    set('level-next', lv.nextName ? `距「${lv.nextName}」还差 ${lv.toNext} 分钟` : '已达最高等级');
+
+    // 补签卡入口。Store.useStreakCard() 一直有方法、streak.cards 一直有数据，
+    // 但界面上没地方点，这个功能等于不存在。
+    // 现在按状态说话：能补才给按钮，不能补就说清楚是哪一种不能补——
+    // 一个永远点了没反应、或者补出假数字的按钮，比没有按钮更坏
+    const cardRow = document.getElementById('streak-card-row');
+    if (cardRow) {
+        const st = Store.streakCardState ? Store.streakCardState() : { cards: streak.cards || 0, canUse: false, why: 'no-gap' };
+        if (st.canUse) {
+            cardRow.innerHTML = `补签卡 <b>${st.cards}</b> 张
+                <button class="mini-btn" style="margin-left:8px;" onclick="claimStreakCard()">补上昨天</button>
+                <span style="color:var(--ink-3);">（补上后连续打卡接回 ${streak.days + 1} 天）</span>`;
+        } else if (st.why === 'no-card') {
+            cardRow.innerHTML = '补签卡已用完。每连续 7 天会补发一张。';
+        } else {
+            cardRow.innerHTML = `补签卡 <b>${st.cards}</b> 张｜${streakWhyText(st.why, st.missed)}`;
+        }
+    }
+
+    const bar = document.getElementById('level-bar');
+    if (bar) {
+        const tiers = [0, 300, 1200, 3000, 6000, 6000];
+        const idx = tiers.findIndex((t) => lv.total < t);
+        const from = idx > 0 ? tiers[idx - 1] : 0;
+        const to = idx > 0 ? tiers[idx] : 6000;
+        const p = to === from ? 100 : Math.min(100, Math.round(((lv.total - from) / (to - from)) * 100));
+        bar.style.width = p + '%';
+    }
+
+    // 成就。名单和条件都在 Store.badgeCatalog() 里，这里只画——
+    // 原来 main.js 又抄了一份名字表，加一个徽章要改两处，漏一处就不显示
+    const cat = Store.badgeCatalog ? Store.badgeCatalog() : [];
+    const owned = cat.filter((b) => (Store.data.badges || []).includes(b.id));
+
+    const list = document.getElementById('badge-list');
+    if (list) {
+        list.innerHTML = owned.length
+            ? owned.map((b) => `<span class="badge badge-on" title="${b.desc}">${b.name}</span>`).join('')
+            : '<span class="badge-empty">还没有成就。完成一次专注，第一个就亮了。</span>';
+    }
+
+    const cnt = document.getElementById('badge-count');
+    if (cnt) cnt.textContent = `${owned.length} / ${cat.length}`;
+
+    const book = document.getElementById('badge-book-list');
+    if (book) {
+        book.innerHTML = cat.map((b) => {
+            const on = owned.indexOf(b) >= 0;
+            const pct = b.want ? Math.min(100, Math.round((b.have / b.want) * 100)) : 0;
+            const now = on ? '已获得' : `${Math.min(b.have, b.want)} / ${b.want}${b.unit ? ' ' + b.unit : ''}`;
+            return `<div class="badge-row${on ? ' is-on' : ''}">
+                <div class="badge-row-head">
+                    <span class="badge-row-name">${b.name}</span>
+                    <span class="badge-row-now">${now}</span>
+                </div>
+                <div class="badge-row-desc">${b.desc}</div>
+                <div class="badge-row-bar"><i style="width:${pct}%"></i></div>
+            </div>`;
+        }).join('');
+    }
+}
+
+// 「全部成就」弹窗。内容直接搬卡片里那份隐藏列表——
+// 再写一套模板，两处迟早不一致（以前就抄过一份名字表）
+function openBadgeBook() {
+    const list = document.getElementById('badge-book-list');
+    const cat = Store.badgeCatalog ? Store.badgeCatalog() : [];
+    const owned = (Store.data.badges || []).length;
+    const rows = list ? list.innerHTML : '';
+    showModal(`全部成就 · ${owned} / ${cat.length}`, `
+        <div class="badge-modal-body">${rows}</div>
+        <p class="badge-modal-tip">进度按真实记录算，不是估算。</p>`);
+}
+
+// 补签：断签之后用一张卡把连续接回来。失败要说清楚为什么失败，
+// 不然后果是用户点一下没反应，以为按钮坏了
+//
+// 状态说明只写一份：卡片上一行、弹窗里一句都从这里取。两个地方各写一套，
+// 迟早出现「卡片说能补、弹窗说补不了」这种自相矛盾
+function streakWhyText(why, missed) {
+    switch (why) {
+        case 'no-card': return '补签卡已用完，每连续 7 天会补发一张。';
+        case 'no-record': return '还没有打卡记录，今天开始就算第一天。';
+        case 'today-done': return '今天已经打过卡了，不需要补签。';
+        case 'no-gap': return '连续没断，这张卡留着以后用。';
+        case 'gap-too-long': return `已经断了 ${missed} 天，一张卡只能补一天，补不回来。从今天重新开始也一样算数。`;
+        default: return '现在用不了补签卡。';
+    }
+}
+
+function claimStreakCard() {
+    const before = Store.data.streak.days;
+    const r = Store.useStreakCard();
+    if (!r || !r.ok) {
+        showModal('现在还补不了', `<p>${streakWhyText(r && r.reason, r && r.missed)}</p>`);
+        return;
+    }
+    renderAll();
+    showModal('补上了', `<p>连续打卡接回 <b>${r.days}</b> 天（原来 ${before} 天），还剩 <b>${r.cards}</b> 张补签卡。</p>`);
+}
+
+// 艾宾浩斯复习（第 24 项）
+function nextReviewDates() {
+    const now = Date.now();
+    return [1, 2, 4, 7, 15, 30].map((d) => new Date(now + d * 86400000).toISOString());
+}
+
+function renderReviews() {
+    const box = document.getElementById('review-list');
+    if (!box) return;
+
+    const now = Date.now();
+    const due = Store.data.reviews.filter((r) => !r.done && new Date(r.dueAt).getTime() <= now);
+    if (due.length === 0) {
+        box.innerHTML = '<p class="empty-tip">今天没有到期的复习。完成的任务会自动排入复习队列。</p>';
+        return;
+    }
+    box.innerHTML = due.map((r) => {
+        const t = Store.data.tasks.find((x) => x.id === r.taskId);
+        return `<div class="log-row">
+            <span>${t ? escapeHTML(t.title) : '已删除任务'}</span>
+            <button type="button" onclick="markReviewed('${r.id}')">已复习</button>
+        </div>`;
+    }).join('');
+}
+
+function markReviewed(id) {
+    const r = Store.data.reviews.find((x) => x.id === id);
+    if (!r) return;
+    r.done = true;
+    // 排下一次
+    const idx = Store.data.reviews.filter((x) => x.taskId === r.taskId).length;
+    const gaps = [1, 2, 4, 7, 15, 30, 60];
+    const next = gaps[Math.min(idx, gaps.length - 1)];
+    if (next <= 60) {
+        Store.data.reviews.push({
+            id: Store.uid(),
+            taskId: r.taskId,
+            dueAt: new Date(Date.now() + next * 86400000).toISOString(),
+            done: false,
+        });
+    }
+    Store.save();
+    renderReviews();
+}
+
+// 每日一签（第 40 项）：本地随机，不调模型，省额度
+//
+// 第 20 轮收窄：原来 117 条，大半是立志、功名、少年意气。放进「今日一句」
+// 这张卡里，上面是「4 天 / 2 小时 10 分」、下面是「孩儿立志出乡关」，
+// 两句话不在一个话语体系，读起来像两张卡的文案拼在一起。
+// 只留跟「坐下来、积累、惜时、做完」直接相关的 51 条，51 天不重样。
+// 增删只改这个数组，取句逻辑按 length 取模，不用同步改数。
+const QUOTES = [
+    // —— 坐得住：先把身子安定下来 ——
+    '板凳要坐十年冷，文章不写一句空。',
+    '知止而后有定，定而后能静，静而后能安。',
+    '读书切戒在慌忙，涵泳工夫兴味长。',
+    '静水流深，闻喧享静。',
+    '善弈者无通盘妙手。',
+    '只问耕耘，不问收获。',
+
+    // —— 积累：一天一点，不靠爆发 ——
+    '不积跬步，无以至千里。',
+    '合抱之木，生于毫末。',
+    '博观而约取，厚积而薄发。',
+    '聪明在于勤奋，天才在于积累。',
+    '明珠不莹，不发其光。',
+    '功不唐捐，玉汝于成。',
+    '山不让尘，川不辞盈。',
+    '学者用功，务在渐进而不已。',
+    '日就月将，学有缉熙于光明。',
+    '术业贵及时，勉之在青阳。',
+
+    // —— 读书与求学：把功夫用在方法上 ——
+    '博学之，审问之，慎思之，明辨之，笃行之。',
+    '非学无以广才，非志无以成学。',
+    '学而不思则罔，思而不学则殆。',
+    '唯真志于学者，乃能忘其苦而享其乐。',
+    '纸上得来终觉浅，绝知此事要躬行。',
+    '古人学问无遗力，少壮工夫老始成。',
+    '旧书不厌百回读，熟读深思子自知。',
+    '立身以立学为先，立学以读书为本。',
+    '君子之学必好问，问与学，相辅而行者也。',
+    '学向勤中得，萤窗万卷书。',
+    '三冬劳聚学，驷景重兼金。',
+    '求知，永远是开拓路上的最强动力。',
+    '苔花如米小，也学牡丹开。',
+    '粗缯大布裹生涯，腹有诗书气自华。',
+    '莫惮寒窗辛苦甚，闻鸡起舞是何人？',
+
+    // —— 惜时：今天这一小时不会回来 ——
+    '三更灯火五更鸡，正是男儿读书时。',
+    '黑发不知勤学早，白首方悔读书迟。',
+    '少年易老学难成，一寸光阴不可轻。',
+    '少年辛苦终身事，莫向光阴惰寸功。',
+    '盛年不重来，一日难再晨。及时当勉励，岁月不待人。',
+    '今天做不成的，明天也不会做好。',
+
+    // —— 做完：开始了就别在半途停下 ——
+    '为者常成，行者常至。',
+    '行之苟有恒，久久自芬芳。',
+    '靡不有初，鲜克有终。',
+    '慎终如始，则无败事。',
+    '路虽远，行则将至；事虽难，做则必成。',
+    '与其临渊羡鱼，不如退而结网。',
+    '君子藏器于身，待时而动。',
+    '千淘万漉虽辛苦，吹尽狂沙始到金。',
+    '咬定青山不放松，立根原在破岩中。千磨万击还坚劲，任尔东西南北风。',
+    '宝剑锋从磨砺出，梅花香自苦寒来。',
+    '胜利者往往是从坚持最后五分钟的时间中得来成功。',
+    '行远必自迩，登高必自卑。',
+    '心有所向，日复一日，必有精进。',
+    '衣带渐宽终不悔，为伊消得人憔悴。',
+
+];
+function showDailyQuote() {
+    const box = document.getElementById('quote-box');
+    if (box) {
+        const d = new Date();
+        // 用「年月日」拼一个稳定的序号：同一天刷新几次都是同一句。
+        // 372 和 31 只要求大于实际取值（闰年 366 天 / 12 个月），不用精确
+        const idx = (d.getFullYear() * 372 + d.getMonth() * 31 + d.getDate()) % QUOTES.length;
+        box.innerText = QUOTES[idx];
+    }
+
+    // 语录下面那块本周数据。数字在 store 里算，这里只负责画
+    const days = document.getElementById('quote-week-days');
+    const dur = document.getElementById('quote-week-dur');
+    const sub = document.getElementById('quote-week-sub');
+    if (!days || !dur || !sub || typeof Store.weekLine !== 'function') return;
+    const w = Store.weekLine();
+    days.textContent = w.days;
+    dur.textContent = w.dur;
+    sub.textContent = w.sub;
+}
+
+// ===========================================================================
+// 设置与视觉
+// ===========================================================================
+// 设置项统一走「id + 一个保存按钮」，由 saveSettings() 集中读取写回。
+// 原 bindSetting 是逐个输入框绑 oninput 的老写法，改集中保存后没人调用，已删除。
+// （这条注释以前写成「data-key 驱动」，是错的：页面上没有一个 data-key，全是 id）
+
+// ===========================================================================
+// 视觉层：时段、粒子、毛玻璃、微交互
+// 对应清单第 81-110 项。CSS 在 theme.css，引擎在 atmosphere.js，
+// 这里只做三件事：把设置喂给引擎、把开关写进 body 属性、绑鼠标交互。
+// ===========================================================================
+
+// 记住引擎当前状态，避免每次 applyTheme 都 rebuild 粒子（会看见"闪一下"）
+const atmoState = { kind: null, enabled: null, quality: null };
+
+function initAtmosphere() {
+    if (!window.Atmosphere) {
+        console.warn('[视觉] atmosphere.js 没加载，背景粒子与时段切换不可用');
+        return;
+    }
+    const s = Store.settings;
+    const canvas = document.getElementById('atmo-canvas');
+
+    Atmosphere.init(canvas, {
+        kind: s.sceneKind || 'ink',
+        enabled: s.particles !== false,
+        quality: s.quality || 'full',
+        onPhaseChange: (p) => {
+            const el = document.getElementById('phase-now');
+            if (el) el.value = p.label;
+            // 只在没在专注时说一句。专注中跨时段还出声，等于自己制造干扰
+            if (!isFocusing) setStatus(p.label + ' · ' + p.poem, '');
+        },
+    });
+
+    // autoPhase 只跟「日夜外观」走，不再读 s.autoPhase（那个字段已废弃）
+    Atmosphere.autoPhase = dayNightMode() === 'auto';
+
+    atmoState.kind = s.sceneKind || 'ink';
+    atmoState.enabled = s.particles !== false;
+    atmoState.quality = s.quality || 'full';
+
+    highlightSceneChip(atmoState.kind);
+}
+
+/** 把设置同步到引擎。只在值真的变了才调 setXxx，否则粒子会被重置 */
+function syncAtmosphere() {
+    if (!window.Atmosphere) return;
+    const s = Store.settings;
+    const kind = s.sceneKind || 'ink';
+    const enabled = s.particles !== false;
+    const quality = s.quality || 'full';
+
+    // autoPhase 只跟「日夜外观」走，不再读 s.autoPhase（那个字段已废弃）
+    Atmosphere.autoPhase = dayNightMode() === 'auto';
+
+    if (atmoState.quality !== quality) { Atmosphere.setQuality(quality); atmoState.quality = quality; }
+    if (atmoState.kind !== kind) { Atmosphere.setKind(kind); atmoState.kind = kind; }
+    if (atmoState.enabled !== enabled) { Atmosphere.setEnabled(enabled); atmoState.enabled = enabled; }
+
+    highlightSceneChip(kind);
+}
+
+function highlightSceneChip(kind) {
+    document.querySelectorAll('#scene-picker .scene-chip').forEach((el) => {
+        el.classList.toggle('active', el.getAttribute('data-kind') === kind);
+    });
+}
+
+function pickScene(kind, el) {
+    Store.settings.sceneKind = kind;
+    Store.save();
+    syncAtmosphere();
+    if (el) highlightSceneChip(kind);
+}
+
+function saveAppearance() {
+    const s = Store.settings;
+    const check = (id) => { const el = document.getElementById(id); return el ? el.checked : true; };
+
+    s.particles = check('set-particle');
+    s.glass = check('set-glass');
+    s.fullMotion = check('set-fullmotion');
+
+    const q = document.getElementById('set-quality');
+    if (q) s.quality = q.value;
+
+    Store.save();
+    applyTheme();
+    syncAtmosphere();
+    rebuildMicroInteractions();
+
+    // 第 21 轮：原来这里弹「外观已保存」。改成自动保存之后，每改一个开关
+    // 都弹一次窗，等于给自己上刑——回执统一由页头那行字给
+    noteSettingsSaved();
+}
+
+// ---------------------------------------------------------------------------
+// 自定义背景图
+//
+// 图片不写进 localStorage：一张 1920 宽的 base64 有几百 KB 到几 MB，
+// 而 localStorage 只有 5MB，塞两张就顶爆，顶爆的后果是整份存档写不进去。
+// 交给主进程缩到 1920 宽、压成 JPEG 存进 userData，页面这边只拿一个 dataURL
+// 挂在 body 的 CSS 变量上。
+// ---------------------------------------------------------------------------
+// 当前图片的 dataURL。存在变量里而不是从 style 里反解——
+// 从 CSS 变量里把 url("...") 剥出来，遇到路径里的引号就会崩
+let wallpaperUrl = null;
+
+function applyWallpaper(url, dim) {
+    const body = document.body;
+    const d = Number.isFinite(dim) ? dim : (Store.settings.photoDim == null ? 55 : Store.settings.photoDim);
+    body.style.setProperty('--photo-dim', d + '%');
+    wallpaperUrl = url || null;
+
+    if (url) {
+        body.style.setProperty('--photo-url', `url("${url}")`);
+        body.classList.add('has-photo');
+    } else {
+        body.style.removeProperty('--photo-url');
+        body.classList.remove('has-photo');
+    }
+
+    const slider = document.getElementById('set-photo-dim');
+    if (slider) slider.value = String(d);
+    const label = document.getElementById('bg-dim-val');
+    if (label) label.textContent = String(d);
+    const clearBtn = document.getElementById('bg-clear-btn');
+    if (clearBtn) clearBtn.disabled = !url;
+}
+
+function wallpaperTip(text) {
+    const tip = document.getElementById('bg-photo-tip');
+    if (tip) tip.textContent = text || '';
+}
+
+async function loadWallpaper() {
+    applyWallpaper(null, Store.settings.photoDim);
+    if (!window.host || !window.host.getWallpaper) return;
+    try {
+        const r = await window.host.getWallpaper();
+        if (r && r.ok && r.dataUrl) {
+            applyWallpaper(r.dataUrl, Store.settings.photoDim);
+            wallpaperTip(`${r.width}×${r.height} · ${Math.round(r.bytes / 1024)} KB`);
+        } else if (r && r.ok === false) {
+            wallpaperTip('图片读不出来了，重新选一张');
+        }
+    } catch (e) { /* 没有主进程能力时安静降级 */ }
+}
+
+async function pickWallpaper() {
+    if (!window.host || !window.host.pickWallpaper) {
+        wallpaperTip('这个版本不支持选图');
+        return;
+    }
+    let r = null;
+    try { r = await window.host.pickWallpaper(); } catch (e) { r = { ok: false, reason: 'error' }; }
+
+    if (!r || !r.ok) {
+        if (r && r.reason === 'cancel') return;
+        showModal('这张图用不了',
+            '<p>读不出图片内容。换个 jpg / png 再试一次。</p>'
+            + '<p style="font-size:13px;color:var(--ink-3);margin-top:8px;">'
+            + '过大或者损坏的文件系统可能直接拒绝解码。</p>');
+        return;
+    }
+
+    applyWallpaper(r.dataUrl, Store.settings.photoDim);
+    wallpaperTip(`${r.width}×${r.height} · ${Math.round(r.bytes / 1024)} KB`);
+}
+
+async function clearWallpaper() {
+    if (window.host && window.host.clearWallpaper) {
+        try { await window.host.clearWallpaper(); } catch (e) { /* 删不掉也照样清界面 */ }
+    }
+    applyWallpaper(null, Store.settings.photoDim);
+    wallpaperTip('已去掉，回到纯色纸面');
+}
+
+function onPhotoDimChange() {
+    const el = document.getElementById('set-photo-dim');
+    if (!el) return;
+    const d = Math.max(0, Math.min(80, parseInt(el.value, 10) || 0));
+    Store.settings.photoDim = d;
+    applyWallpaper(wallpaperUrl, d);
+
+    // 拖动时不要每格都写盘：滑一次会写二十次，localStorage 是同步 API，
+    // 每次都要把整份存档序列化一遍
+    clearTimeout(onPhotoDimChange._t);
+    onPhotoDimChange._t = setTimeout(() => { Store.save(); noteSettingsSaved(); }, 320);
+}
+
+/** 手动翻下一个时段，用来在白天预览黄昏长什么样 */
+function previewPhase() {
+    if (!window.Atmosphere || !window.ATMO_PHASES) return;
+
+    // 锁了日间/夜间就不给翻时段，否则翻完视觉不变，会让人以为功能坏了
+    if (dayNightMode() !== 'auto') {
+        showModal('已在固定模式', '<p>当前日夜外观是固定的，翻时段不会有效果。</p>'
+            + '<p style="font-size:13px;color:#666;margin-top:8px;">'
+            + '想预览别的时段，先把「日夜外观」切回「跟随当前时段」。</p>');
+        return;
+    }
+
+    const list = window.ATMO_PHASES;
+    const i = list.findIndex((p) => p.key === Atmosphere.phase.key);
+    const next = list[(i + 1) % list.length];
+    Atmosphere.phase = next;
+    Atmosphere.applyPhase(document.body, false);
+    const el = document.getElementById('phase-now');
+    if (el) el.value = next.label;
+}
+
+// ---------------------------------------------------------------------------
+// 微交互（第 90、91、92 项）
+// 用事件委托挂在 document 上，而不是给 30 个卡片各绑一个监听
+// ---------------------------------------------------------------------------
+let _curMag = null;    // 当前被磁吸的按钮
+let _curTilt = null;   // 当前被倾斜的卡片
+let _moveRaf = 0;
+let _lastMove = null;
+
+function initMicroInteractions() {
+    document.addEventListener('mousemove', (e) => {
+        _lastMove = e;
+        if (_moveRaf) return;
+        _moveRaf = requestAnimationFrame(() => {
+            _moveRaf = 0;
+            applyPointerEffects(_lastMove);
+        });
+    });
+
+    // 鼠标移出窗口时清干净，否则最后一张卡会一直歪着
+    document.addEventListener('mouseleave', clearPointerEffects);
+    window.addEventListener('blur', clearPointerEffects);
+
+    // 水墨波纹（第 92 项）
+    document.addEventListener('click', (e) => {
+        if (document.body.getAttribute('data-motion') !== 'full') return;
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        rippleAt(btn, e.clientX, e.clientY);
+    });
+
+    rebuildMicroInteractions();
+}
+
+function applyPointerEffects(e) {
+    if (!e || !e.target || typeof e.target.closest !== 'function') return;
+    const full = document.body.getAttribute('data-motion') === 'full';
+
+    // --- 磁性吸附 ---
+    const btn = full ? e.target.closest('button') : null;
+    if (btn !== _curMag) {
+        if (_curMag) {
+            _curMag.classList.remove('is-magnetic');
+            _curMag.style.removeProperty('--mx');
+            _curMag.style.removeProperty('--my');
+        }
+        _curMag = btn;
+    }
+    if (_curMag) {
+        const r = _curMag.getBoundingClientRect();
+        const nx = (e.clientX - (r.left + r.width / 2)) / (r.width / 2);
+        const ny = (e.clientY - (r.top + r.height / 2)) / (r.height / 2);
+        // 位移只给 3px。再多就会让按钮"跑掉"，点不准
+        _curMag.style.setProperty('--mx', (nx * 3).toFixed(1) + 'px');
+        _curMag.style.setProperty('--my', (ny * 3).toFixed(1) + 'px');
+        _curMag.classList.add('is-magnetic');
+    }
+
+    // --- 卡片 3D 视差 ---
+    const card = full ? e.target.closest('.card') : null;
+    if (card !== _curTilt) {
+        if (_curTilt) {
+            _curTilt.classList.remove('is-tilting');
+            _curTilt.style.removeProperty('--rx');
+            _curTilt.style.removeProperty('--ry');
+        }
+        _curTilt = card;
+    }
+    if (_curTilt) {
+        const r = _curTilt.getBoundingClientRect();
+        const nx = (e.clientX - r.left) / r.width - 0.5;
+        const ny = (e.clientY - r.top) / r.height - 0.5;
+        // 只倾斜 3 度。超过 5 度会让人头晕，也考验 GPU
+        _curTilt.style.setProperty('--rx', (-ny * 3).toFixed(2) + 'deg');
+        _curTilt.style.setProperty('--ry', (nx * 3).toFixed(2) + 'deg');
+        _curTilt.classList.add('is-tilting');
+    }
+}
+
+function clearPointerEffects() {
+    if (_curMag) {
+        _curMag.classList.remove('is-magnetic');
+        _curMag.style.removeProperty('--mx');
+        _curMag.style.removeProperty('--my');
+        _curMag = null;
+    }
+    if (_curTilt) {
+        _curTilt.classList.remove('is-tilting');
+        _curTilt.style.removeProperty('--rx');
+        _curTilt.style.removeProperty('--ry');
+        _curTilt = null;
+    }
+}
+
+/** 动效档位变化后要重新挂/摘那套效果 */
+function rebuildMicroInteractions() {
+    const full = Store.settings.fullMotion !== false;
+    document.body.setAttribute('data-motion', full ? 'full' : 'lite');
+    if (!full) clearPointerEffects();
+}
+
+function rippleAt(btn, clientX, clientY) {
+    const r = btn.getBoundingClientRect();
+    // 半径取按钮对角线，保证从任何位置点都能铺满
+    const size = Math.hypot(r.width, r.height) * 1.1;
+    const span = document.createElement('span');
+    span.className = 'ink-ripple';
+    span.style.width = span.style.height = size + 'px';
+    span.style.left = (clientX - r.left) + 'px';
+    span.style.top = (clientY - r.top) + 'px';
+    btn.appendChild(span);
+    span.addEventListener('animationend', () => span.remove(), { once: true });
+    // 兜底：动画被系统"减少动态效果"关掉时 animationend 不触发，两秒后强制清
+    setTimeout(() => span.remove(), 2000);
+}
+
+// ---------------------------------------------------------------------------
+// 日夜外观
+//
+// 以前有三个入口并存：手动夜间开关、切换日夜按钮、按时段自动切换。
+// 三者叠加会出现「关了夜间但还是暗」「开着夜间背景却是黄昏」这类说不清的状态，
+// 而且前两个入口还分别绑在「保存设置」和「点了立即生效」两套规则上。
+// 现在收敛成一个三选一，改完立即生效，只此一处。
+// ---------------------------------------------------------------------------
+const DAYNIGHT_HINT = {
+    auto: '纸色随真实时间走：晨曦偏青、正午偏暖、黄昏偏橙，入夜自动熄灯转暗色。',
+    system: '跟 Windows 的应用模式走：系统深色就熄灯，系统浅色就用日间纸色。在外面改了系统主题，这里立刻跟着变。',
+    day: '固定白天的配色。深夜也不再叠加暖色遮罩。',
+    night: '暗色主题，整页换成深色底。',
+    custom: '自己定纸色和强调色。文字深浅按纸色自动反转，不会出现黑底黑字。',
+};
+
+// 系统是不是深色。主进程通过 nativeTheme 读，页面这边只存一份镜像。
+// 初始值 false 是保守的：万一 IPC 还没回来，先按日间渲染，不会白闪
+let systemDark = false;
+
+// ---------------------------------------------------------------------------
+// 自定义色调
+//
+// 只开放两个颜色入口（纸色、强调色），其余十几个变量按纸色推导。
+// 让用户直接改 --ink 是危险的：选了深纸色配深墨，整页就成了黑底黑字，
+// 而这种错误在截图里不明显，用户只会觉得"字看不见了"。
+// ---------------------------------------------------------------------------
+const THEME_DEFAULT_PAPER = '#f5f1e6';
+const THEME_DEFAULT_ACCENT = '#c84b31';
+
+// 这些变量由 applyCustomTheme 写在 body 的 inline style 上。
+// inline 优先级高于任何类选择器，所以切走时必须逐个清掉，
+// 否则切回「跟随时段」还会保留上一套颜色。
+const CUSTOM_VARS = [
+    '--paper-1', '--paper-2', '--card', '--card-rgb', '--card-2',
+    '--ink-1', '--ink-2', '--ink-3', '--line', '--line-soft',
+    '--sidebar-bg', '--sidebar-ink', '--accent', '--accent-rgb',
+];
+
+function hexToRgb(hex) {
+    const h = String(hex || '').replace('#', '');
+    const n = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
+    const v = parseInt(n, 16);
+    if (!isFinite(v) || n.length !== 6) return { r: 245, g: 241, b: 230 };
+    return { r: (v >> 16) & 255, g: (v >> 8) & 255, b: v & 255 };
+}
+
+function rgbToHex(c) {
+    const q = (x) => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, '0');
+    return '#' + q(c.r) + q(c.g) + q(c.b);
+}
+
+function mixHex(a, b, t) {
+    const x = hexToRgb(a);
+    const y = hexToRgb(b);
+    return rgbToHex({
+        r: x.r + (y.r - x.r) * t,
+        g: x.g + (y.g - x.g) * t,
+        b: x.b + (y.b - x.b) * t,
+    });
+}
+
+/** 纸色够不够深，决定文字该往白走还是往黑走 */
+function isDarkPaper(hex) {
+    const c = hexToRgb(hex);
+    return (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255 < 0.42;
+}
+
+function applyCustomTheme(paper, accent) {
+    const dark = isDarkPaper(paper);
+    const up = (t) => mixHex(paper, '#ffffff', t);
+    const down = (t) => mixHex(paper, '#000000', t);
+
+    const vars = {
+        '--paper-1': paper,
+        '--paper-2': dark ? down(0.18) : down(0.035),
+        '--card': dark ? up(0.07) : up(0.72),
+        '--card-2': dark ? up(0.11) : up(0.5),
+        '--ink-1': dark ? up(0.86) : down(0.78),
+        '--ink-2': dark ? up(0.62) : down(0.55),
+        '--ink-3': dark ? up(0.52) : down(0.38),
+        '--line': dark ? up(0.16) : down(0.11),
+        '--line-soft': dark ? up(0.10) : down(0.06),
+        '--sidebar-bg': dark ? down(0.32) : down(0.8),
+        '--sidebar-ink': up(0.58),
+        '--accent': accent,
+    };
+
+    Object.keys(vars).forEach((k) => document.body.style.setProperty(k, vars[k]));
+
+    // rgba() 用得到分量，单独算
+    const c = hexToRgb(vars['--card']);
+    document.body.style.setProperty('--card-rgb', `${c.r}, ${c.g}, ${c.b}`);
+    const a = hexToRgb(accent);
+    document.body.style.setProperty('--accent-rgb', `${a.r}, ${a.g}, ${a.b}`);
+
+    // 深纸色同时套上 night-mode：图表背景、阴影、线香这些是按暗色单独调过的，
+    // 只换变量不够
+    return dark;
+}
+
+function clearCustomTheme() {
+    CUSTOM_VARS.forEach((k) => document.body.style.removeProperty(k));
+}
+
+function dayNightMode() {
+    const s = Store.settings;
+    const v = s.dayNight;
+    if (v === 'day' || v === 'night' || v === 'auto' || v === 'custom' || v === 'system') return v;
+    // 老版本没有这个字段：夜间开关开着就算「始终夜间」，否则跟随
+    return s.nightMode ? 'night' : 'auto';
+}
+
+function syncDayNightHint(mode) {
+    const hint = document.getElementById('daynight-hint');
+    if (hint) hint.textContent = DAYNIGHT_HINT[mode] || '';
+
+    const sel = document.getElementById('set-daynight');
+    if (sel && sel.value !== mode) sel.value = mode;
+
+    // 只有自定义才露出两个取色器
+    const row = document.getElementById('custom-theme-row');
+    if (row) row.style.display = mode === 'custom' ? 'flex' : 'none';
+
+    if (mode === 'custom') {
+        const sp = Store.settings.customPaper || THEME_DEFAULT_PAPER;
+        const sa = Store.settings.customAccent || THEME_DEFAULT_ACCENT;
+        const p = document.getElementById('set-paper');
+        const a = document.getElementById('set-accent');
+        if (p && p.value !== sp) p.value = sp;
+        if (a && a.value !== sa) a.value = sa;
+    }
+}
+
+function onDayNightChange(sel) {
+    const v = sel && sel.value;
+    const mode = (v === 'day' || v === 'night' || v === 'custom' || v === 'system') ? v : 'auto';
+
+    if (mode === 'custom') {
+        // 第一次进来先给一套默认色，否则取色器可能停在 #000000 上
+        if (!Store.settings.customPaper) Store.settings.customPaper = THEME_DEFAULT_PAPER;
+        if (!Store.settings.customAccent) Store.settings.customAccent = THEME_DEFAULT_ACCENT;
+    }
+
+    Store.settings.dayNight = mode;
+    // 两个旧字段跟着写一遍：万一回退到旧版本，行为不至于前后矛盾
+    Store.settings.nightMode = mode === 'night';
+    Store.settings.autoPhase = mode === 'auto';
+    Store.save();
+
+    applyTheme();
+    // ECharts 的配置是快照，不跟 CSS 变量走。不重绘就会在深色卡片上留下
+    // 一套浅色坐标轴——白天看着正常，一开夜间就露馅
+    if (window.Charts) Charts.renderAll();
+}
+
+let _customChartTimer = 0;
+
+function onCustomColorChange() {
+    const p = document.getElementById('set-paper');
+    const a = document.getElementById('set-accent');
+
+    Store.settings.customPaper = p ? p.value : THEME_DEFAULT_PAPER;
+    Store.settings.customAccent = a ? a.value : THEME_DEFAULT_ACCENT;
+    Store.settings.dayNight = 'custom';
+    Store.save();
+
+    applyTheme();
+
+    // 拖动取色器时 input 事件来得很密，6 张图逐帧重绘会卡。
+    // 等手停下来再重绘
+    clearTimeout(_customChartTimer);
+    _customChartTimer = setTimeout(() => {
+        if (window.Charts) Charts.renderAll();
+    }, 220);
+}
+
+function resetCustomTheme() {
+    Store.settings.customPaper = THEME_DEFAULT_PAPER;
+    Store.settings.customAccent = THEME_DEFAULT_ACCENT;
+    Store.save();
+
+    const p = document.getElementById('set-paper');
+    const a = document.getElementById('set-accent');
+    if (p) p.value = THEME_DEFAULT_PAPER;
+    if (a) a.value = THEME_DEFAULT_ACCENT;
+
+    applyTheme();
+    if (window.Charts) Charts.renderAll();
+}
+
+function applyTheme() {
+    const s = Store.settings;
+    const mode = dayNightMode();
+
+    // inline 变量优先级最高，不先清就会盖住接下来要套的模式
+    clearCustomTheme();
+
+    // 视觉层两个开关走 body 属性，CSS 那边用属性选择器消费
+    document.body.setAttribute('data-glass', s.glass === false ? 'off' : 'on');
+    document.body.setAttribute('data-motion', s.fullMotion === false ? 'lite' : 'full');
+
+    if (window.Atmosphere) Atmosphere.applyPhase(document.body, true);
+    const realPhase = (window.Atmosphere && Atmosphere.phase) ? Atmosphere.phase.key : null;
+
+    // 深夜到底算不算「该熄灯」：原来只是纸色从米白变成暖灰，肉眼几乎看不出，
+    // 用户会认为「跟随时段没生效」。现在深夜真的转暗色
+    let night = mode === 'night';
+    if (mode === 'auto' && realPhase === 'night') night = true;
+    if (mode === 'system') night = systemDark;
+
+    if (mode === 'custom') {
+        night = applyCustomTheme(
+            s.customPaper || THEME_DEFAULT_PAPER,
+            s.customAccent || THEME_DEFAULT_ACCENT
+        );
+    }
+
+    document.body.classList.toggle('night-mode', night);
+
+    // 锁定日间/夜间时把时段配色钉死；跟随时段就交给 Atmosphere 按真实时间走
+    if (mode === 'day') document.body.setAttribute('data-phase', 'noon');
+    if (mode === 'night') document.body.setAttribute('data-phase', 'night');
+
+    syncAtmosphere();
+    syncDayNightHint(mode);
+
+    const hour = new Date().getHours();
+    const mask = document.getElementById('blue-light');
+    // 蓝光遮罩只在「跟随时段且还没熄灯」时出现。
+    // 已经是暗色了再压一层暖色，会把黑压成棕
+    if (mask) {
+        const on = mode === 'auto' && !night && (hour >= (s.blueLightAfter || 23) || hour < 6);
+        mask.style.opacity = on ? '1' : '0';
+    }
+
+    const contrast = document.getElementById('contrast-mode');
+    if (contrast) contrast.style.display = s.highContrast ? 'block' : 'none';
+}
+
+/** 已废弃：日夜改由「日夜外观」下拉控制。留着是为了老调用点不报错 */
+function toggleTheme() {
+    onDayNightChange({ value: dayNightMode() === 'night' ? 'auto' : 'night' });
+}
+
+// ---------------------------------------------------------------------------
+// 环境音律（第 20 项）
+// ---------------------------------------------------------------------------
+
+/** 切换下拉框：决定下次入定时放什么，同时立刻试听一次效果 */
+// ---------------------------------------------------------------------------
+// 纸面模式
+//
+// 为什么需要它：不碰键鼠、又没切到别的程序时，Windows 给不出任何信息
+// 区分「人在看纸质讲义」和「人已经走了」。这不是实现偷懒，是信号本身不存在。
+// 与其猜一个然后误报，不如把判断权交给用户：勾上就只记娱乐/社交。
+//
+// 作用范围是「这一场」：存进 settings 只是为了当场刷新时不丢，
+// 每场结束由 finishPomodoro() 复位。它不是一个长期开关。
+// ---------------------------------------------------------------------------
+function syncPaperModeUI() {
+    const on = Boolean(Store.settings.paperMode);
+    const el = document.getElementById('paper-mode');
+    if (el) el.checked = on;
+
+    // display 交给 CSS 决定，这里只保证从隐藏状态恢复过来
+    const row = document.getElementById('paper-mode-row');
+    if (row && row.style.display === 'none') row.style.display = '';
+
+    // 徽标只在"专注中 + 纸面模式"同时成立时出现。
+    // 它的作用有两个：告诉你现在正在漏记、并且这一场结束会自动复位
+    const chip = document.getElementById('paper-chip');
+    if (chip) chip.style.display = (on && isFocusing) ? 'inline-block' : 'none';
+
+    const hint = document.getElementById('paper-hint');
+    if (hint && window.Monitor && Monitor.awayThreshold) {
+        const sec = Monitor.awayThreshold(Store.settings);
+        const mins = Math.round(sec / 60);
+        hint.innerText = on
+            ? '已开：这一场除娱乐/社交外都不记，本场结束自动关掉。'
+            : `关着时，离开电脑超过 ${mins} 分钟记一次分心（回来一次算一次，不会按分钟累加）。`;
+    }
+}
+
+function applyPaperMode(on) {
+    const v = Boolean(on);
+    Store.settings.paperMode = v;
+    syncPaperModeUI();
+    if (window.Monitor && Monitor.setPaperMode) Monitor.setPaperMode(v);
+}
+
+function onPaperModeChange(el) {
+    const on = Boolean(el && el.checked);
+    applyPaperMode(on);
+    Store.save();
+    // 「离开电脑」那条线跟着「浏览器分不出用途」的阈值走，最低 5 分钟。
+    // 这里不能写死五分钟：用户把阈值调大之后，语音和界面说的就不是一回事
+    const awayMin = window.Monitor && Monitor.awayThreshold
+        ? Math.round(Monitor.awayThreshold(Store.settings) / 60)
+        : 5;
+    if (on) speak('纸面模式已开。这一场只记娱乐和社交。');
+    else speak(`纸面模式已关。离开电脑超过 ${awayMin} 分钟会记一次分心。`);
+}
+
+function onSoundModeChange(sel) {
+    const mode = sel.value;
+    Store.settings.soundMode = mode;
+    Store.save();
+
+    syncSoundControls();
+
+    if (!window.Sound) return;
+    Sound.setVolume(Store.settings.soundVolume == null ? 0.6 : Store.settings.soundVolume);
+
+    // 只在专注中才真的出声。不在专注时切换只记设置，避免笔记本突然响起
+    if (!isFocusing) return;
+    Sound.setMode(mode);
+}
+
+/** 音律区的显隐：只有选「本地音频」才露出选文件和播放方式 */
+function syncSoundControls() {
+    const mode = Store.settings.soundMode || 'none';
+    const isLocal = mode === 'local';
+    const label = document.getElementById('upload-label');
+    if (label) label.style.display = isLocal ? 'block' : 'none';
+
+    const row = document.getElementById('play-mode-row');
+    if (row) row.style.display = isLocal ? 'flex' : 'none';
+
+    const sel = document.getElementById('sound-play-mode');
+    if (sel) sel.value = Store.settings.soundPlayMode || 'list';
+
+    const count = window.Sound ? Sound.count : 0;
+    const name = document.getElementById('file-name');
+    if (name) {
+        name.innerText = count > 0
+            ? `已载入 ${count} 首 · 点这里换一批`
+            : '点击选择音频（可多选）';
+    }
+
+    const panel = document.getElementById('track-panel');
+    if (panel) panel.style.display = (isLocal && count > 0) ? 'block' : 'none';
+    renderTrackList();
+}
+
+/**
+ * 播放列表。
+ *
+ * 只画两件事：列表里有什么、现在放到第几首。时长不画——
+ * 拿时长要等每首歌的 metadata 加载完，导入 30 首会连开 30 次解码，
+ * 换来的信息（"4:32"）对选歌几乎没有帮助。
+ *
+ * 随机播放时序号仍按列表显示：用户要看的是"我导进来的顺序"，
+ * 不是"接下来会放哪首"（随机播放本来就没有可预告的顺序）
+ */
+function renderTrackList() {
+    const box = document.getElementById('track-list');
+    if (!box) return;
+
+    const dot = document.getElementById('track-count');
+    const items = (window.Sound && Sound.playlist) ? Sound.playlist : [];
+    const cur = window.Sound ? Sound.index : -1;
+
+    if (dot) {
+        const modeName = {
+            single: '单曲循环', list: '列表循环', once: '顺序播完停', shuffle: '随机',
+        }[Store.settings.soundPlayMode || 'list'] || '列表循环';
+        dot.innerText = items.length ? `共 ${items.length} 首 · ${modeName}` : '播放列表';
+    }
+
+    if (!items.length) {
+        box.innerHTML = '<p class="track-empty">还没有导入音频</p>';
+        return;
+    }
+
+    // 用 button 而不是 div：键盘 Tab 能选、回车能放，读屏软件也认得出这是可点的
+    box.innerHTML = items.map((it, i) => `
+        <button class="track-item${i === cur ? ' is-current' : ''}" onclick="playTrack(${i})"
+                title="${escapeHTML(it.name)}">
+            <span class="track-idx">${i + 1}</span>
+            <span class="track-name">${escapeHTML(it.name)}</span>
+            <span class="track-del" role="button" tabindex="-1" title="从列表移除"
+                  onclick="event.stopPropagation();removeTrack(${i})">×</span>
+        </button>`).join('');
+
+    // 自动切歌后把当前项滚进视野。列表最长 168px，十几首就要滚
+    const active = box.querySelector('.track-item.is-current');
+    if (active && typeof active.scrollIntoView === 'function') {
+        active.scrollIntoView({ block: 'nearest' });
+    }
+}
+
+function playTrack(i) {
+    if (!window.Sound) return;
+    Sound.jumpTo(i);
+    syncSoundControls();
+}
+
+function removeTrack(i) {
+    if (!window.Sound) return;
+    Sound.removeAt(i);
+    syncSoundControls();
+}
+
+function clearTracks() {
+    if (!window.Sound || !Sound.count) return;
+    Sound.clear();
+    syncSoundControls();
+    speak('播放列表已清空。');
+}
+
+// ---------------------------------------------------------------------------
+// 用 AI 判断认不出的站点
+//
+// 规则表命中不了的站（学校教务、某个博客、某个工具站）在报告里只能显示
+// 「中性」。这一段把域名和标题交给用户自己配的模型判一次，判完回填。
+// 开关默认开，但没 Key 时主进程一个请求都不发，所以开着也不花钱。
+// ---------------------------------------------------------------------------
+function syncSiteAiUI() {
+    const el = document.getElementById('web-ai-toggle');
+    if (el) el.checked = Store.settings.aiSiteClassify !== false;
+
+    if (!window.webSentinel || !window.webSentinel.aiStatus) return;
+    window.webSentinel.aiStatus().then((st) => {
+        const hint = document.getElementById('web-ai-hint');
+        if (!hint || !st) return;
+        // 文案只承诺"用你自己填的那个 Key"，不点名厂商：
+        // 这一项跟智谱没有绑定关系，DeepSeek、Kimi、通义、本地 Ollama 都行，
+        // 写死「由智谱 GLM 判断」会让换了模型的人以为配错了
+        hint.innerText = st.hasKey
+            ? `用你自己填的 Key 判断（当前：${st.provider}）：网页发域名和标题，软件发产品名和厂商。同一个只问一次（已缓存 ${st.cached} 个站）。`
+            : '还没配置可用的大模型 Key，这个功能不会发出任何请求。点右下角的 ✦ 填一个，再回来开。';
+    }).catch(() => { });
+}
+
+async function onSiteAiChange(el) {
+    const on = Boolean(el && el.checked);
+    Store.settings.aiSiteClassify = on;
+    Store.save();
+
+    if (window.webSentinel && window.webSentinel.setAiClassify) {
+        try { await window.webSentinel.setAiClassify(on); } catch (e) { }
+    }
+
+    // 这个开关管两件事：网页用途 + 认不出的软件。切换时必须把应用的
+    // 补判缓存也清掉——关着的时候问出来的全是空结论，不清就永远恢复不了
+    if (window.Monitor && typeof Monitor.resetAppUse === 'function') Monitor.resetAppUse();
+
+    // 打开时先确认真的有 Key，否则用户以为在判、实际全落回中性，
+    // 而且他会把「没生效」记成 bug
+    if (on) {
+        let has = true;
+        try {
+            const st = await window.ai.status();
+            has = Boolean(st && (st.hasKey || st.mode === 'proxy'));
+        } catch (e) { has = true; }   // 查不到就不拦，别把功能锁死
+
+        if (!has) {
+            showModal('还没有可用的大模型 Key',
+                '<p>AI 判站要用你自己配置的模型。先点右下角的 ✦ 填一个 Key（没配时它是红的），再回来打开这个开关。</p>');
+            if (el) el.checked = false;
+            Store.settings.aiSiteClassify = false;
+            Store.save();
+            if (window.webSentinel && window.webSentinel.setAiClassify) {
+                window.webSentinel.setAiClassify(false);
+            }
+            if (window.Monitor && typeof Monitor.resetAppUse === 'function') Monitor.resetAppUse();
+        }
+    }
+
+    syncSiteAiUI();
+}
+
+/** 启动时把开关状态同步给主进程：主进程默认开，用户关过就得关掉 */
+function initSiteAi() {
+    const on = Store.settings.aiSiteClassify !== false;
+    if (window.webSentinel && window.webSentinel.setAiClassify) {
+        window.webSentinel.setAiClassify(on).catch(() => { });
+    }
+    syncSiteAiUI();
+}
+
+/** 播放方式：单曲 / 列表 / 顺序停 / 随机 */
+function onSoundPlayModeChange(sel) {
+    const mode = sel.value;
+    Store.settings.soundPlayMode = mode;
+    Store.save();
+    if (window.Sound) Sound.setPlayMode(mode);
+    renderTrackList();
+}
+
+function prevTrack() {
+    if (!window.Sound || !Sound.count) { speak('还没有导入音频。'); return; }
+    Sound.prev();
+    syncSoundControls();
+}
+
+function nextTrack() {
+    if (!window.Sound || !Sound.count) { speak('还没有导入音频。'); return; }
+    Sound.next();
+    syncSoundControls();
+}
+
+/** 导入本地音频文件（可多选） */
+function onAudioFileChange(input) {
+    const files = input && input.files;
+    if (!files || !files.length || !window.Sound) return;
+
+    // 系统文件选择框会抢焦点。虽然新判定模型已经不把「失焦」当分心，
+    // 但对话框进程可能被判成 unknown/other，多留一道保险：选文件期间暂停判定
+    if (window.Monitor && Monitor.suspend) Monitor.suspend(60000);
+
+    const r = Sound.attachFiles(files);
+
+    if (!r.added) {
+        showModal('这些文件放不了', `<p>选中的 ${r.rejected} 个文件不是音频，或者格式不被支持。</p>
+            <p style="font-size:13px;color:#666;margin-top:10px;">支持 mp3 / wav / ogg / m4a / aac / flac / opus。</p>`);
+        input.value = '';
+        return;
+    }
+
+    const totalMB = Array.from(files).reduce((a, f) => a + (f.size || 0), 0) / 1024 / 1024;
+    if (totalMB > 200) {
+        showModal('文件偏大', `<p>这批一共 <b>${totalMB.toFixed(0)}MB</b>。</p>
+            <p style="font-size:13px;color:#666;margin-top:10px;">能放，但会占内存。建议控制在 200MB 以内，或者换成 128kbps 的 mp3。</p>`);
+    }
+
+    syncSoundControls();
+
+    // 只有在「本地音频」模式下才真正开播。原来这里无条件 setMode('local')，
+    // 会出现「我明明是听雨，导个文件就变成放歌了」
+    if (isFocusing && Store.settings.soundMode === 'local') Sound.setMode('local');
+    else if (!isFocusing) {
+        // 没在专注：只换文件，不出声
+        Sound.setMode('none');
+        Sound.mode = 'local';
+    }
+
+    if (r.rejected) speak(`${r.added} 首可播放，${r.rejected} 个文件跳过了。`);
+    input.value = '';
+}
+
+/** 启动时把上次选的音律恢复回来（不放声音，只同步界面与状态） */
+function restoreSoundPreference() {
+    if (!window.Sound) return;
+
+    // 让播放器反过来通知界面：自动切歌（列表循环/随机/放完一首）时，
+    // 之前只有手动点下一首才刷新，列表高亮会停在上一次的位置
+    Sound.onChange = () => syncSoundControls();
+
+    const mode = Store.settings.soundMode || 'none';
+    const sel = document.getElementById('sound-select');
+    if (sel) sel.value = mode;
+
+    Sound.setVolume(Store.settings.soundVolume == null ? 0.6 : Store.settings.soundVolume);
+    Sound.setPlayMode(Store.settings.soundPlayMode || 'list');
+    // 只记模式，不启动播放：页面刚打开时还没有任何用户手势，
+    // 这时候 new AudioContext() 会被挂起，控制台还会刷一条黄色警告
+    Sound.mode = mode;
+
+    syncSoundControls();
+}
+
+// 同一天导两次，原来的文件名一模一样，系统会把后一个存成「…(1)」——
+// 一眼分不出哪个是新的。带上时分，各是各的，也不会盖掉早上那份
+function fileStamp() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return Store.todayKey() + '_' + p(d.getHours()) + p(d.getMinutes());
+}
+
+function exportCSV() {
+    if (Store.data.sessions.length === 0) {
+        showModal('还没有可导出的记录', '<p>完成一次专注之后再来，CSV 里一行就是一场。</p>');
+        return;
+    }
+    const a = document.createElement('a');
+    // charset 写全：某些系统（用「打开方式」选 Excel）会按 MIME 猜编码，
+    // 只写 text/csv 时它可能猜成 GBK，那一屏中文就成了乱码。
+    // 文件头本来就有 BOM 兜底，这里再补一道
+    a.href = URL.createObjectURL(new Blob([Store.exportCSV()], { type: 'text/csv;charset=utf-8' }));
+    a.download = `珞珈专注数据_${fileStamp()}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+
+// ===========================================================================
+// JSON 备份的导出与导入（缺口清单第 3、8 条）
+//
+// 没有云同步，但"换电脑带走数据"这件事不能没有出口。
+// CSV 只能出不能进，所以单独给一条完整备份通道。
+// ===========================================================================
+function exportJSONFile() {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([Store.exportJSON()], { type: 'application/json' }));
+    a.download = `珞珈专注备份_${fileStamp()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+
+function pickImportJSON() {
+    // 专注中导数据会把正在计时的那条会话搅乱（导入的合并逻辑按 id 去重，
+    // 但 recoverZombies 会把它当僵尸收掉）。一句话挡掉，别让用户莫名其妙丢一次专注
+    if (isFocusing) {
+        showModal('专注中不导入', '<p>导入会动到正在计时的那一场。等这次结束或中断之后再试。</p>');
+        return;
+    }
+    const input = document.getElementById('import-json-file');
+    if (input) { input.value = ''; input.click(); }
+}
+
+function onImportFileChange(input) {
+    const file = input.files && input.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+        try {
+            const r = Store.importJSON(String(reader.result), { merge: true });
+            renderAll();
+            showModal('导入完成', `
+                <p>新增 <b>${r.added}</b> 条专注记录，现在共 <b>${r.total}</b> 条。</p>
+                <p style="font-size:12px;color:#999;margin-top:8px;">
+                    按 id 去重，同一条记录不会被算两次。设置和主题保持本机的，
+                    不会被对方文件覆盖。
+                </p>`);
+        } catch (e) {
+            showModal('导入失败', `<p>${escapeHTML(e.message)}</p>
+                <p style="font-size:12px;color:#999;margin-top:8px;">
+                    只能导入本应用「导出 JSON」生成的备份文件。
+                </p>`);
+        }
+        input.value = '';
+    };
+    reader.onerror = () => {
+        showModal('导入失败', '<p>文件读不出来，可能正被别的程序占用。</p>');
+        input.value = '';
+    };
+    reader.readAsText(file, 'utf-8');
+}
+
+// ===========================================================================
+// 分享海报（缺口清单第 4 条）
+//
+// 原来这个按钮只做一件事：把最近的专注填进一个 HTML 弹窗，然后让用户
+// 自己截图。名字叫"生成海报"，实际什么都没生成。
+//
+// 现在用 canvas 真画一张 750×1334（朋友圈竖版比例），toBlob 出 png。
+// 不引 html2canvas：那个库 200KB，为了画几个字不值当。
+// ===========================================================================
+let posterBlobUrl = null;
+
+const POSTER_FONT = '"KaiTi","STKaiti","SimSun",serif';
+
+/** 按宽度折行。逐字测量，中英文都能断 */
+function wrapCanvasText(g, text, maxW) {
+    const lines = [];
+    let line = '';
+    for (const ch of String(text)) {
+        if (line && g.measureText(line + ch).width > maxW) {
+            lines.push(line);
+            line = ch;
+        } else {
+            line += ch;
+        }
+    }
+    if (line) lines.push(line);
+    return lines;
+}
+
+/** 朱砂方印。偏 6 度，避免看起来像用 Word 画的 */
+function drawSeal(g, x, y, size) {
+    g.save();
+    g.translate(x, y);
+    g.rotate(-0.06);
+    g.fillStyle = 'rgba(200,75,49,0.92)';
+    g.fillRect(0, 0, size, size);
+    g.fillStyle = '#f4f1e8';
+    g.font = `bold ${Math.round(size * 0.36)}px ${POSTER_FONT}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('珞', size / 2, size / 2 - size * 0.22);
+    g.fillText('珈', size / 2, size / 2 + size * 0.24);
+    g.restore();
+    g.textBaseline = 'alphabetic';
+}
+
+function drawPosterCanvas(s) {
+    const W = 750;
+    const H = 1334;
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const g = c.getContext('2d');
+    const cx = W / 2;
+
+    // 纸底
+    g.fillStyle = '#f4f1e8';
+    g.fillRect(0, 0, W, H);
+
+    // 极淡的墨点。纯色底在手机上会显得发闷，加一点颗粒就有了纸的质感
+    g.fillStyle = 'rgba(120,105,85,0.06)';
+    for (let i = 0; i < 90; i++) {
+        const x = (i * 137) % W;
+        const y = (i * 271) % H;
+        g.beginPath();
+        g.arc(x, y, 1 + (i % 3), 0, Math.PI * 2);
+        g.fill();
+    }
+
+    // 双层边框：外面细、里面朱砂
+    g.strokeStyle = '#d8cbb2';
+    g.lineWidth = 1;
+    g.strokeRect(28.5, 28.5, W - 57, H - 57);
+    g.strokeStyle = '#c84b31';
+    g.lineWidth = 2;
+    g.strokeRect(44, 44, W - 88, H - 88);
+
+    g.textAlign = 'center';
+
+    // 标题
+    g.fillStyle = '#332d26';
+    g.font = `bold 58px ${POSTER_FONT}`;
+    g.fillText('珞珈 · 专注', cx, 170);
+
+    g.strokeStyle = '#c84b31';
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(cx - 72, 198);
+    g.lineTo(cx + 72, 198);
+    g.stroke();
+
+    g.fillStyle = '#8a8578';
+    g.font = `26px ${POSTER_FONT}`;
+    g.fillText('修 习 打 卡', cx, 246);
+
+    drawSeal(g, 596, 92, 78);
+
+    // 任务名（最多三行）
+    g.fillStyle = '#332d26';
+    g.font = `40px ${POSTER_FONT}`;
+    const taskLines = wrapCanvasText(g, s.task || '静心修习', 540).slice(0, 3);
+    let ty = 400;
+    taskLines.forEach((ln) => {
+        g.fillText(ln, cx, ty);
+        ty += 58;
+    });
+
+    // 「本次专注」小标
+    g.fillStyle = '#8a8578';
+    g.font = `20px ${POSTER_FONT}`;
+    g.fillText('本 次 专 注', cx, 580);
+
+    // 大数字 + 单位。先量宽度再整体居中，否则数字位数一变就偏
+    const num = String(Math.round(s.minutes || 0));
+    const numFont = `bold 148px ${POSTER_FONT}`;
+    const unitFont = `36px ${POSTER_FONT}`;
+    g.font = numFont;
+    const numW = g.measureText(num).width;
+    g.font = unitFont;
+    const unitW = g.measureText('分钟').width;
+    const totalW = numW + 16 + unitW;
+    const startX = cx - totalW / 2;
+
+    g.textAlign = 'left';
+    g.fillStyle = '#c84b31';
+    g.font = numFont;
+    g.fillText(num, startX, 760);
+    g.fillStyle = '#5a5148';
+    g.font = unitFont;
+    g.fillText('分钟', startX + numW + 16, 752);
+    g.textAlign = 'center';
+
+    // 日期
+    const d = s.startedAt ? new Date(s.startedAt) : new Date();
+    const dateStr = `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+    g.fillStyle = '#8a8578';
+    g.font = `24px ${POSTER_FONT}`;
+    g.fillText(dateStr, cx, 840);
+
+    // 分隔线
+    g.strokeStyle = '#ddd0b8';
+    g.beginPath();
+    g.moveTo(110, 890);
+    g.lineTo(W - 110, 890);
+    g.stroke();
+
+    // 累计数据（全部来自 Store，能被 CSV 核对）
+    const total = Store.level().total;
+    const streak = Store.data.streak.days || 0;
+    g.fillStyle = '#5a5148';
+    g.font = `24px ${POSTER_FONT}`;
+    g.fillText(`累计专注 ${total} 分钟　·　连续 ${streak} 天`, cx, 946);
+
+    // 分心次数（原始计数，不乘任何系数）
+    g.fillStyle = '#8a8578';
+    g.font = `22px ${POSTER_FONT}`;
+    g.fillText(`这场专注分心 ${s.distractions || 0} 次`, cx, 990);
+
+    // 结语
+    g.fillStyle = '#a09585';
+    g.font = `22px ${POSTER_FONT}`;
+    g.fillText('让专注力变成可见的资产', cx, 1140);
+
+    // 底部：数据来源声明。海报是要发出去的，写清楚它是什么
+    g.fillStyle = '#b9b0a2';
+    g.font = `18px ${POSTER_FONT}`;
+    g.fillText('数据来自本机记录，可导出 CSV 逐条核对', cx, 1240);
+
+    return c;
+}
+
+/**
+ * 图片预览弹窗。海报和白皮书长图共用这一个——两个弹窗会长得一模一样，
+ * 分开写只会多一份要同步维护的样式。
+ */
+let posterFileName = '';
+
+function previewImageBlob(blob, { title, sub, filename }) {
+    if (posterBlobUrl) URL.revokeObjectURL(posterBlobUrl);
+    posterBlobUrl = URL.createObjectURL(blob);
+    posterFileName = filename || `珞珈专注_${Store.todayKey()}.png`;
+
+    const img = document.getElementById('poster-preview');
+    if (img) img.src = posterBlobUrl;
+    const t = document.getElementById('poster-title');
+    if (t) t.textContent = title || '修习海报';
+    const s = document.getElementById('poster-sub');
+    if (s) s.textContent = sub || '';
+    const tip = document.getElementById('poster-save-tip');
+    if (tip) tip.textContent = '';
+    const modal = document.getElementById('poster-modal');
+    if (modal) modal.style.display = 'flex';
+}
+
+function generatePoster() {
+    // 按开始时间取，和「打断后复原」同一个道理：数组顺序不可靠
+    const last = Store.data.sessions
+        .filter((s) => !s.aborted && s.minutes > 0)
+        .sort((a, b) => new Date(b.startedAt || 0) - new Date(a.startedAt || 0))[0];
+    if (!last) {
+        showModal('还没有可以分享的一场', '<p>完成一次专注之后，海报里会有这次的任务、时长和分心次数。</p>');
+        return;
+    }
+
+    let canvas;
+    try {
+        canvas = drawPosterCanvas(last);
+    } catch (e) {
+        showModal('海报没画出来', `<p>${escapeHTML(String(e && e.message || e))}</p>`);
+        return;
+    }
+
+    canvas.toBlob((blob) => {
+        if (!blob) {
+            showModal('图片生成失败', '<p>再点一次试试；还不行就重启应用。</p>');
+            return;
+        }
+        previewImageBlob(blob, {
+            title: '修习海报',
+            sub: '750 × 1334，已按朋友圈竖版比例绘制',
+            filename: `珞珈专注_${Store.todayKey()}.png`,
+        });
+    }, 'image/png');
+}
+
+function savePoster() {
+    if (!posterBlobUrl) return;
+    const a = document.createElement('a');
+    a.href = posterBlobUrl;
+    a.download = posterFileName || `珞珈专注_${Store.todayKey()}.png`;
+    a.click();
+
+    // Electron 的下载不打对话框，直接落到系统下载文件夹。
+    // 不写这一句，用户点完会以为没反应
+    const tip = document.getElementById('poster-save-tip');
+    if (tip) tip.textContent = '已保存到系统「下载」文件夹。';
+}
+
+function closePoster() {
+    const modal = document.getElementById('poster-modal');
+    if (modal) modal.style.display = 'none';
+}
+
+/**
+ * 白皮书长图。750 × 1334，和海报同一套纸底与边框，看起来是一套东西。
+ *
+ * 为什么要有：写汇报、答辩、发给别人时，一张图比十行表格好用——
+ * 而且它是从 annualStats() 画的，和页面上那十一格同源，不会出现两个数。
+ * 数据不到 3 天不拦，但图上会写明「样本 x 天」，别让人拿三天的图当两个月用。
+ */
+function drawLongValue(g, text, unit, cx, y, fontPx) {
+    const mainFont = `bold ${fontPx}px ${POSTER_FONT}`;
+    const unitFont = `20px ${POSTER_FONT}`;
+    g.font = mainFont;
+    const w1 = g.measureText(text).width;
+    g.font = unitFont;
+    const w2 = unit ? g.measureText(unit).width + 8 : 0;
+
+    const start = cx - (w1 + w2) / 2;
+    g.textAlign = 'left';
+    g.fillStyle = '#332d26';
+    g.font = mainFont;
+    g.fillText(text, start, y);
+    if (unit) {
+        g.fillStyle = '#8a8578';
+        g.font = unitFont;
+        g.fillText(unit, start + w1 + 8, y);
+    }
+    g.textAlign = 'center';
+}
+
+function drawAnnualCanvas(st) {
+    const W = 750;
+    const H = 1334;
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const g = c.getContext('2d');
+    const cx = W / 2;
+
+    g.fillStyle = '#f4f1e8';
+    g.fillRect(0, 0, W, H);
+
+    // 和海报同一手法的颗粒纸底
+    g.fillStyle = 'rgba(120,105,85,0.06)';
+    for (let i = 0; i < 90; i++) {
+        const x = (i * 137) % W;
+        const y = (i * 271) % H;
+        g.beginPath();
+        g.arc(x, y, 1 + (i % 3), 0, Math.PI * 2);
+        g.fill();
+    }
+
+    g.strokeStyle = '#d8cbb2';
+    g.lineWidth = 1;
+    g.strokeRect(28.5, 28.5, W - 57, H - 57);
+    g.strokeStyle = '#c84b31';
+    g.lineWidth = 2;
+    g.strokeRect(44, 44, W - 88, H - 88);
+
+    g.textAlign = 'center';
+
+    g.fillStyle = '#332d26';
+    g.font = `bold 54px ${POSTER_FONT}`;
+    g.fillText('修 习 白 皮 书', cx, 148);
+
+    const d = new Date();
+    g.fillStyle = '#8a8578';
+    g.font = `24px ${POSTER_FONT}`;
+    g.fillText(`截至 ${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`, cx, 196);
+
+    drawSeal(g, 596, 92, 78);
+
+    g.strokeStyle = '#ddd0b8';
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(110, 232);
+    g.lineTo(W - 110, 232);
+    g.stroke();
+
+    // 两列六行，12 项刚好排满
+    const colX = [228, 522];
+    const rowH = 140;
+    const top = 318;
+    st.cells.forEach((cell, i) => {
+        const x = colX[i % 2];
+        const y = top + Math.floor(i / 2) * rowH;
+
+        g.fillStyle = '#8a8578';
+        g.font = `20px ${POSTER_FONT}`;
+        g.fillText(cell.label, x, y);
+
+        const raw = String(cell.value);
+        const text = raw.length > 12 ? raw.slice(0, 12) + '…' : raw;
+        // 长字符串（日期、域名）缩字号，否则会和右边一列撞上
+        const fontPx = text.length > 8 ? 26 : 40;
+        drawLongValue(g, text, cell.unit || '', x, y + 48, fontPx);
+    });
+
+    const lastCellY = top + Math.floor((st.cells.length - 1) / 2) * rowH;
+
+    g.strokeStyle = '#ddd0b8';
+    g.beginPath();
+    g.moveTo(110, lastCellY + 86);
+    g.lineTo(W - 110, lastCellY + 86);
+    g.stroke();
+
+    g.fillStyle = '#8a8578';
+    g.font = `20px ${POSTER_FONT}`;
+    g.fillText('数字全部由本机会话记录算出，可导出 CSV 逐条核对', cx, lastCellY + 134);
+    g.fillStyle = '#b9b0a2';
+    g.font = `18px ${POSTER_FONT}`;
+    g.fillText('珞珈 · 专注', cx, lastCellY + 172);
+
+    return c;
+}
+
+function saveAnnualImage() {
+    const st = annualStats();
+    if (!st) {
+        showModal('还没有可以写的数据', '<p>白皮书里每一项都来自真实记录。做完一次专注，这里就有东西可存了。</p>');
+        return;
+    }
+
+    let canvas;
+    try {
+        canvas = drawAnnualCanvas(st);
+    } catch (e) {
+        showModal('图片没画出来', `<p>${escapeHTML(String(e && e.message || e))}</p>`);
+        return;
+    }
+
+    canvas.toBlob((blob) => {
+        if (!blob) {
+            showModal('图片生成失败', '<p>再点一次试试；还不行就重启应用。</p>');
+            return;
+        }
+        previewImageBlob(blob, {
+            title: '修习白皮书',
+            sub: '750 × 1334，数字与上面十一格完全一致',
+            filename: `珞珈专注_白皮书_${Store.todayKey()}.png`,
+        });
+    }, 'image/png');
+}
+
+function annualReport() {
+    const card = document.getElementById('annual-card');
+    if (!card) return;
+
+    renderAnnual();
+
+    // 先切到数据看板再滚过去。不切的话在别的页滚了个空
+    const nav = [...document.querySelectorAll('.nav-btn')]
+        .find((b) => (b.getAttribute('onclick') || '').includes('tab-module4'));
+    switchTab('tab-module4', nav);
+
+    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    card.style.outline = '2px solid #c84b31';
+    setTimeout(() => { card.style.outline = ''; }, 1600);
+}
+
+function clearHistory() {
+    // 专注中清空会把正在计时的那条会话一起删掉：endSession 找不到 id，
+    // 这一场就白做了，而界面上还在继续计时。和导入一样，先挡住
+    if (isFocusing) {
+        showModal('专注中不清空', '<p>清空会把正在计时的那一场一起删掉。等这次结束或中断之后再试。</p>');
+        return;
+    }
+    if (!confirm('确定清空所有专注记录？任务和设置会保留，此操作不可撤销。')) return;
+    Store.clearRecords();
+    renderAll();
+    showModal('已清空', `<p>专注记录、分心记录、复习队列已清空。</p>
+        <p style="font-size:13px;color:#666;margin-top:8px;">任务树、设置和导入的提示词都还在。</p>`);
+}
+
+// 熬夜提醒。原来只挂在 DOMContentLoaded 上：22:00 打开应用、跨过 23:00 不会弹，
+// 而界面承诺的是「23 点后提示」。
+//
+// 现在挂进 30 秒心跳。但心跳会反复触发，所以要按天去重：
+// 用户点过「这就去睡」之后，今天不再弹第二次。跨天自动重置。
+// 时间窗单独成函数，方便验证脚本直接判真假，不用改系统时间
+function stayUpWindow(hour) {
+    return hour >= 23 || hour < 4;
+}
+
+function checkStayUpLate() {
+    const inWindow = stayUpWindow(new Date().getHours());
+    const m = document.getElementById('stayup-modal');
+    if (!m) return;
+
+    if (!inWindow) {
+        // 白天关掉，避免早上还留着昨晚没关的弹窗
+        m.style.display = 'none';
+        return;
+    }
+
+    const today = Store.todayKey();
+    if (Store.settings.stayupDay === today) return;   // 今天已经弹过
+
+    Store.settings.stayupDay = today;
+    Store.save();
+    m.style.display = 'flex';
+}
+
+// 手动记一次分心（第 65 项的入口）
+function logDistractionManually() {
+    if (!isFocusing) {
+        showModal('现在没在专注', '<p>手动记的分心要挂在某一场上，所以只在计时期间有用。现在没有正在进行的专注。</p>');
+        return;
+    }
+    Monitor.manual('手动记录分心');
+    renderDistractionLog();
+}
+
+// ===========================================================================
+// 设置保存（集中处理，避免每改一个字段就重渲染整页）
+// ===========================================================================
+function numOr(id, fallback) {
+    const el = document.getElementById(id);
+    const v = el ? parseInt(el.value, 10) : NaN;
+    return Number.isFinite(v) ? v : fallback;
+}
+
+// 第 21 轮：这里原来是一个「保存设置」按钮的总入口。取消按钮的理由很直接——
+// 它把「改了什么」和「存没存」拆成了两件事，而大多数人改完一个开关就切回去
+// 干活，根本不会滚到卡片底下去找按钮。现在每一项自己触发保存，
+// 页头那行字给回执（存了、几点存的、哪一项被退回）。
+//
+// 校验也跟着改了：以前是 alert + return，填错一项后面全不保存，
+// 还不说哪一项错了。现在把越界的项退回原值、把原因写在回执上，其余项照存。
+const SETTINGS_IDLE_TEXT = '改动即时生效，没有「保存」按钮';
+let settingsNoteTimer = 0;
+
+/**
+ * 写回执。bad=true 时那行字变红，4 秒后恢复默认文案。
+ * 不做 toast、不弹窗：改设置是个高频小动作，弹一次窗就要多点一次「知道了」。
+ */
+function noteSettingsSaved(msg, bad) {
+    const bar = document.querySelector('.settings-bar');
+    const txt = document.getElementById('settings-saved');
+    if (!txt) return;
+    if (bar) bar.classList.toggle('is-bad', !!bad);
+
+    if (bad) {
+        txt.textContent = msg;
+        return;
+    }
+
+    const t = new Date();
+    const hh = String(t.getHours()).padStart(2, '0');
+    const mm = String(t.getMinutes()).padStart(2, '0');
+    txt.textContent = '已保存 · ' + hh + ':' + mm;
+
+    clearTimeout(settingsNoteTimer);
+    settingsNoteTimer = setTimeout(() => {
+        const el = document.getElementById('settings-saved');
+        const b = document.querySelector('.settings-bar');
+        if (b) b.classList.remove('is-bad');
+        if (el) el.textContent = SETTINGS_IDLE_TEXT;
+    }, 4000);
+}
+
+function saveSettings() {
+    const s = Store.settings;
+    const bad = [];
+
+    // 越界就记一笔、退回旧值，但不中断整场保存：
+    // 用户改了三个框、其中一个填错，没道理另外两个也跟着不生效
+    const within = (id, cur, lo, hi, msg) => {
+        const v = numOr(id, cur);
+        if (!(v >= lo && v <= hi)) { bad.push({ id, cur, msg }); return cur; }
+        return v;
+    };
+
+    // 单次时长不在这里设了：入口只在「入定前确认」那个框里，
+    // 选完写回 settings.lastFocusMin。两个入口各写一个字段，
+    // 迟早出现「设置写着 25、实际按 45 跑」这种对不上的情况
+    s.dailyGoalMin = within('set-goal', s.dailyGoalMin, 30, 600, '每日目标要填 30 到 600 分钟');
+    s.breakMin = within('set-break', s.breakMin, 1, 30, '短休息要填 1 到 30 分钟');
+    s.longBreakMin = within('set-longbreak', s.longBreakMin, 5, 60, '长休息要填 5 到 60 分钟');
+    s.longBreakEvery = within('set-longevery', s.longBreakEvery, 2, 8, '长休息间隔要填 2 到 8 个专注');
+    s.sedentaryMin = within('set-sedentary-min', s.sedentaryMin, 20, 180, '久坐提醒间隔要填 20 到 180 分钟');
+
+    // 长休息比短休息短是没有意义的组合。但这是两项之间的关系，
+    // 退回哪一项都像在替用户做主，所以只提示一句，值照存
+    if (s.longBreakMin < s.breakMin) {
+        bad.push({ id: 'set-longbreak', cur: s.longBreakMin, msg: '长休息比短休息还短，检查一下' });
+    }
+
+    const sitEl = document.getElementById('set-sedentary');
+    if (sitEl) s.sedentaryWarn = sitEl.checked;
+
+    const ttsEl = document.getElementById('set-tts');
+    if (ttsEl && !ttsEl.disabled) s.ttsWarn = ttsEl.checked;
+
+    const ndEl = document.getElementById('set-notify-desktop');
+    if (ndEl) s.notifyDesktop = ndEl.checked;
+    const nfEl = document.getElementById('set-notify-flash');
+    if (nfEl) s.notifyFlash = nfEl.checked;
+    const nsEl = document.getElementById('set-notify-sound');
+    if (nsEl) s.notifySound = nsEl.checked;
+
+    // 统计口径。改的是「中断那一场怎么记」，不回算历史记录——
+    // 回到过去改口径会让已经看过的数字变，比不统一更让人不信任
+    const modeEl = document.getElementById('set-mode');
+    if (modeEl) s.mode = ['normal', 'strict', 'gentle'].includes(modeEl.value) ? modeEl.value : 'normal';
+
+    // 色弱配色
+    const cbEl = document.getElementById('set-colorblind');
+    if (cbEl) s.colorblind = cbEl.value === 'on';
+    document.body.dataset.cb = s.colorblind ? 'on' : 'off';
+
+    // 开机自启：写系统注册表，失败也要让用户知道
+    const autoEl = document.getElementById('set-autostart');
+    if (autoEl && !autoEl.disabled && window.host && window.host.setAutostart) {
+        window.host.setAutostart(autoEl.checked).then((r) => {
+            if (!r || !r.ok) console.warn('[host] 开机自启没有写成功：', r);
+        }).catch(() => { });
+    }
+
+    // 防截屏
+    const protEl = document.getElementById('set-protect');
+    if (protEl) {
+        s.contentProtect = protEl.checked;
+        if (window.host && window.host.setContentProtection) {
+            window.host.setContentProtection(protEl.checked).catch(() => { });
+        }
+    }
+
+    const batEl = document.getElementById('set-battery');
+    if (batEl) s.batteryWarn = batEl.checked;
+
+    // 自定义奖励。留空等于关闭——不要因为用户没填就弹一句"奖励："
+    const rewardEl = document.getElementById('set-reward');
+    if (rewardEl) s.rewardText = String(rewardEl.value || '').trim().slice(0, 60);
+    const rewardEveryEl = document.getElementById('set-reward-every');
+    if (rewardEveryEl) {
+        const v = parseInt(rewardEveryEl.value, 10);
+        s.rewardEvery = Number.isFinite(v) ? Math.min(50, Math.max(2, v)) : 10;
+    }
+
+    Store.save();
+    resetSitTimer();
+    applyTheme();
+    renderAll();                             // Charts.renderAll 在 renderAll 里已经调了
+
+    bad.forEach((b) => {
+        const el = document.getElementById(b.id);
+        if (el) el.value = b.cur;
+    });
+    if (bad.length) noteSettingsSaved(bad[0].msg + '（已改回原来的值）', true);
+    else noteSettingsSaved();
+}
+
+// 设置页的自动保存。挂一个委托就够：
+//   · 勾选框、下拉框、颜色——change 即刻
+//   · 数字输入框——change 在回车或失焦时触发，不会把「1」「12」「120」当成三次输入
+//   · 滑块（图片压暗）自己走 oninput，这里跳过，否则每划一格存一次档
+function bindSettingsAutoSave() {
+    const pane = document.getElementById('tab-settings');
+    if (!pane) return;
+
+    const APPEAR = new Set(['set-quality', 'set-particle', 'set-glass', 'set-fullmotion', 'set-colorblind']);
+    pane.addEventListener('change', (e) => {
+        const el = e.target;
+        if (!el || !el.id || el.type === 'range') return;
+        if (APPEAR.has(el.id)) saveAppearance();
+        else saveSettings();
+    });
+}
+
+/** 阈值区那一行回执。和设置页同一个规矩：错了写在按钮旁边，不弹系统对话框 */
+function noteThreshold(msg, kind) {
+    const el = document.getElementById('threshold-tip');
+    if (!el) return;
+    el.textContent = msg;
+    el.className = 'th-tip' + (kind === 'bad' ? ' is-bad' : kind === 'ok' ? ' is-ok' : '');
+}
+
+function saveThresholds() {
+    const s = Store.settings;
+    const light = numOr('set-light', s.lightDistractSec);
+    const heavy = numOr('set-heavy', s.heavyDistractSec);
+
+    if (!(light >= 3 && light <= 120)) { noteThreshold('第一个阈值填 3 到 120 秒。', 'bad'); return; }
+    if (heavy <= light) { noteThreshold('浏览器那条要比娱乐那条宽，否则两条线重叠。', 'bad'); return; }
+
+    s.lightDistractSec = light;
+    s.heavyDistractSec = heavy;
+    Store.save();
+    syncAwayHint();
+    noteThreshold(`已保存。离开电脑 ${awaySecOf()} 秒记一次。`, 'ok');
+}
+
+/** 「离开电脑前」的判定线：至少 5 分钟，且不低于浏览器阈值的五倍。
+ *  必须和 monitor.js 的 awayThreshold() 一致——11-22 之前这里是 120 秒 / ×2，
+ *  界面写着 2 分钟、实际判定 5 分钟，用户按提示调阈值会觉得没反应 */
+function awaySecOf() {
+    const heavy = Number(Store.settings.heavyDistractSec) || 60;
+    return Math.max(300, Math.round(heavy * 5));
+}
+
+function syncAwayHint() {
+    const el = document.getElementById('away-sec-hint');
+    const sec = awaySecOf();
+    if (el) el.innerText = String(sec);
+    const m = document.getElementById('away-min-hint');
+    if (m) m.innerText = String(Math.round(sec / 60));
+}
+
+// 把设置项的值回填到界面（启动时调一次）
+function syncSettingsUI() {
+    const s = Store.settings;
+    const set = (id, v) => { const e = document.getElementById(id); if (e) e.value = v; };
+    const check = (id, v) => { const e = document.getElementById(id); if (e) e.checked = !!v; };
+
+    set('set-goal', s.dailyGoalMin);
+    set('set-break', s.breakMin);
+    set('set-longbreak', s.longBreakMin);
+    set('set-longevery', s.longBreakEvery);
+    set('set-sedentary-min', s.sedentaryMin);
+    check('set-sedentary', s.sedentaryWarn !== false);
+    set('set-light', s.lightDistractSec);
+    set('set-heavy', s.heavyDistractSec);
+    syncAwayHint();
+    check('set-tts', s.ttsWarn);
+    // 默认开：老版本存下来的数据里没有这两个字段，用 !== false 才不会把它们判成关
+    check('set-notify-desktop', s.notifyDesktop !== false);
+    check('set-notify-flash', s.notifyFlash !== false);
+    check('set-notify-sound', s.notifySound !== false);
+    set('set-mode', ['normal', 'strict', 'gentle'].includes(s.mode) ? s.mode : 'normal');
+    set('set-colorblind', s.colorblind ? 'on' : 'off');
+    check('set-protect', s.contentProtect);
+    check('set-battery', s.batteryWarn !== false);
+    set('set-reward', s.rewardText || '');
+    set('set-reward-every', s.rewardEvery || 10);
+    document.body.dataset.cb = s.colorblind ? 'on' : 'off';
+
+    // 日夜外观：一个下拉，三选一。回填时同时把说明文字换掉
+    syncDayNightHint(dayNightMode());
+
+    // 外观
+    check('set-particle', s.particles !== false);
+    check('set-glass', s.glass !== false);
+    check('set-fullmotion', s.fullMotion !== false);
+    set('set-quality', s.quality || 'full');
+
+    // 背景图压暗：滑块位置和那个数字都要跟着存档走，
+    // 否则重启后图片压暗了、滑块还停在 55，一动就跳回去
+    const dim = Number.isFinite(s.photoDim) ? s.photoDim : 55;
+    set('set-photo-dim', dim);
+    const dimVal = document.getElementById('bg-dim-val');
+    if (dimVal) dimVal.textContent = String(dim);
+    document.body.style.setProperty('--photo-dim', dim + '%');
+
+    const phaseEl = document.getElementById('phase-now');
+    if (phaseEl && window.Atmosphere) phaseEl.value = Atmosphere.phase.label;
+}

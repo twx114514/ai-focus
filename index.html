@@ -1,0 +1,1081 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!--
+      内容安全策略（缺口清单第 11 条）。
+      现在所有资源都在本地，这条的作用是"以后别出事"：
+      一旦将来有人往页面里塞 <webview> 或者远程脚本，浏览器会直接拒绝执行。
+
+      两处 'unsafe-inline' 是必要的妥协：
+        script-src —— 页面里到处是 onclick="..."，不给就等于所有按钮点不动
+        style-src  —— 图表和卡片大量使用内联 style
+      仍然拦得住的是：远程脚本、远程图片、iframe、eval 以外的动态执行。
+    -->
+    <meta http-equiv="Content-Security-Policy"
+          content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none';">
+    <title>珞珈·专注</title>
+    <link rel="icon" type="image/png" href="build/icon.png">
+    <script src="vendor/echarts.min.js"></script>
+    <link rel="stylesheet" href="css/main.css">
+    <!-- theme.css 必须排在 main.css 之后：它靠同名选择器覆盖硬编码色值 -->
+    <link rel="stylesheet" href="css/theme.css">
+</head>
+<body data-phase="noon" data-glass="on" data-motion="full">
+    <!-- 粒子层（第 83/86/87/88 项）：在内容之上、遮罩之下，指针事件全关 -->
+    <canvas id="atmo-canvas" class="atmo-canvas"></canvas>
+
+    <!-- 屏幕泛红警告（第 102 项）：分心时整屏压一层朱砂色，点不动界面但看得见 -->
+    <div id="warn-mask" class="warn-mask"></div>
+    <!-- 深夜蓝光过滤（第 73 项）：23 点后自动叠加一层暖色 -->
+    <div id="blue-light" class="blue-light"></div>
+    <!-- 高对比阅读模式（第 109 项） -->
+    <div id="contrast-mode" class="contrast-mode"></div>
+
+    <!-- 侧边栏导航 -->
+    <div class="sidebar">
+        <h1>珞珈·专注</h1>
+        <button class="nav-btn active" onclick="switchTab('tab-module1', this)">一 · AI 辅助</button>
+        <button class="nav-btn" onclick="switchTab('tab-module2', this)">二 · 防沉迷</button>
+        <button class="nav-btn" onclick="switchTab('tab-module4', this)">三 · 数据看板</button>
+        <button class="nav-btn" onclick="switchTab('tab-module5', this)">四 · 自我管理</button>
+        <button class="nav-btn" onclick="switchTab('tab-timetable', this)">五 · 课程表</button>
+        <!-- 设置不属于五个模块，它是应用本身的配置。原来埋在「四 · 自我管理」
+             最后，和等级、成就、语录挤在一页，一路往下滚能看到十几个控件，
+             改一个开关要翻半屏，翻到最底下才看见保存按钮 -->
+        <div class="nav-sep" aria-hidden="true"></div>
+        <button class="nav-btn nav-btn-gear" onclick="switchTab('tab-settings', this)">
+            <span class="nav-gear">⚙</span>设置
+        </button>
+        <div class="status-bar">
+            <div id="status-ai">状态：就绪</div>
+            <div id="status-data">数据：本地存储</div>
+            <div id="phase-badge" class="phase-badge">正午 · 日正当中</div>
+        </div>
+    </div>
+
+    <!-- 主内容区 -->
+    <div class="main-content">
+
+        <!-- ================= 模块一 ================= -->
+        <div id="tab-module1" class="tab-pane active">
+            <h2>模块一 · AI 智能决策与学习辅助</h2>
+
+            <!-- 上手三步：新装打开是一张空看板加一句话，第一分钟就决定印象。
+                 但不能做成挡路向导——它默认展开一次，收起后记住，三项都有了自己消失。
+                 三项都有明确的「没配也能用」说明：AI 没 Key 时其余功能全是本地算的，
+                 装扩展和填课表本来就是可选项，不写清楚会变成"不配完不让用" -->
+            <details id="setup-card" class="setup-card" style="display:none;">
+                <summary>
+                    <span class="setup-title">上手三步</span>
+                    <b id="setup-count" class="setup-count">0 / 3</b>
+                    <span id="setup-sub" class="setup-sub"></span>
+                </summary>
+                <ul id="setup-list" class="setup-list"></ul>
+            </details>
+
+            <!-- 今日诊断：打开就给一句话，不用先点任何按钮 -->
+            <div id="daily-brief" class="daily-brief"></div>
+
+            <div class="grid-2">
+                <!-- 番茄钟 -->
+                <div class="card focus-card" style="text-align:center;">
+                    <h3>入定修习</h3>
+                    <div id="paper-chip" class="paper-chip" style="display:none;">纸面模式 · 除娱乐社交外不记</div>
+
+                    <!-- 线香（第 96-98 项）：专注时点燃，香身随倒计时往下烧 -->
+                    <div id="incense" class="incense" aria-hidden="true">
+                        <svg viewBox="0 0 60 120" width="60" height="120">
+                            <!-- 烟要跟着火点往下走，所以用外层 g 做位移，
+                                 内层 path 各自跑 CSS 动画，互不打架 -->
+                            <g class="incense-smoke-group">
+                                <path class="incense-smoke" d="M30 34 C22 24 38 16 30 6" />
+                                <path class="incense-smoke s2" d="M30 34 C39 26 21 18 30 8" />
+                            </g>
+                            <rect class="incense-body" x="29" y="36" width="2" height="72" rx="1" />
+                            <circle class="incense-ember" cx="30" cy="36" r="2.6" />
+                            <ellipse class="incense-base" cx="30" cy="110" rx="10" ry="3" />
+                        </svg>
+                    </div>
+
+                    <div class="focus-wrapper" onclick="startPomodoro(this)">
+                        <svg class="focus-svg" width="200" height="200">
+                            <circle class="focus-bg" cx="100" cy="100" r="90"></circle>
+                            <circle class="focus-progress" id="focus-progress-circle" cx="100" cy="100" r="90"></circle>
+                        </svg>
+                        <div class="focus-text" id="focus-time-text">点击入定</div>
+                    </div>
+                    <p style="color:#999;font-size:13px;margin-top:14px;">
+                        专注中切到其他窗口会被记录，回来时能看到离开了多久
+                    </p>
+
+                    <!-- 环境音律（第 20 项）：入定时自动放，结束淡出 -->
+                    <div class="sound-row">
+                        <select id="sound-select" class="guofeng-select" onchange="onSoundModeChange(this)">
+                            <option value="none">万籁俱寂</option>
+                            <option value="rain">听雨（白噪音）</option>
+                            <option value="local">导入本地音频</option>
+                        </select>
+                        <label class="upload-label" id="upload-label" style="display:none;">
+                            <span id="file-name">点击选择音频（可多选）</span>
+                            <input type="file" id="audio-upload" accept="audio/*" multiple onchange="onAudioFileChange(this)">
+                        </label>
+                    </div>
+                    <div class="sound-row play-row" id="play-mode-row" style="display:none;">
+                        <select id="sound-play-mode" class="guofeng-select" onchange="onSoundPlayModeChange(this)">
+                            <option value="list">列表循环</option>
+                            <option value="single">单曲循环</option>
+                            <option value="once">顺序播放，播完停</option>
+                            <option value="shuffle">随机播放</option>
+                        </select>
+                        <button class="mini-btn" onclick="prevTrack()" title="上一首">上一首</button>
+                        <button class="mini-btn" onclick="nextTrack()" title="下一首">下一首</button>
+                    </div>
+
+                    <!-- 播放列表：导入多首后必须看得见"列表里有什么、现在放到哪"，
+                         否则单曲循环选不了、顺序也查不了 -->
+                    <div class="track-panel" id="track-panel" style="display:none;">
+                        <div class="track-head">
+                            <span id="track-count">播放列表</span>
+                            <button class="track-clear" onclick="clearTracks()" title="清空列表">清空</button>
+                        </div>
+                        <div class="track-list" id="track-list"></div>
+                    </div>
+                    <p style="color:#999;font-size:12px;margin-top:6px;" id="sound-tip">
+                        雨声不联网也能响；本地音频可多选
+                    </p>
+
+                    <!-- 纸面模式：系统分不清「看纸质书」和「人走了」。
+                         不给系统猜，交给用户声明——开了就只记娱乐/社交，
+                         关着就按 5 分钟阈值把离开记成一次分心 -->
+                    <div class="paper-mode-box" id="paper-mode-row">
+                        <label class="check-field">
+                            <input type="checkbox" id="paper-mode" onchange="onPaperModeChange(this)">
+                            纸面模式：这一场在看纸质资料
+                        </label>
+                        <p class="paper-hint" id="paper-hint">
+                            关着时，离开电脑超过 5 分钟记一次分心（回来一次算一次，不会按分钟累加）。
+                        </p>
+                    </div>
+
+                    <!-- 专注中才出现：暂停不记中断，结束才记 -->
+                    <div class="btn-group" id="focus-actions" style="display:none;margin-top:10px;">
+                        <button id="pause-btn" onclick="togglePause()">暂停</button>
+                        <button onclick="startPomodoro()">提前结束</button>
+                    </div>
+
+                    <div class="btn-group" style="margin-top:10px;">
+                        <button class="js-distract" onclick="logDistractionManually()">记一次分心</button>
+                        <button class="mini-btn" onclick="toggleImmersive(true)">沉浸模式</button>
+                    </div>
+                </div>
+
+                <!-- AI 拆解 -->
+                <div class="card">
+                    <h3>AI 任务规划与拆解</h3>
+                    <!-- 科目和说话方式是两个正交维度：理科 + 树洞、文科 + 硬核都合法，
+                         所以并排两个下拉，不合成一个（合成会变成 15 个选项或者丢掉一格） -->
+                    <div style="display:flex;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+                        <select id="subject-select" class="guofeng-select" style="flex:1;min-width:110px;margin:0;"
+                                onchange="onPlanSubjectChange(this)">
+                            <option value="general">通用模式</option>
+                            <option value="science">理科专属</option>
+                            <option value="liberal">文科专属</option>
+                        </select>
+                        <select id="plan-style-select" class="guofeng-select" style="flex:1;min-width:120px;margin:0;"
+                                onchange="onPromptStyleChange(this)"></select>
+                    </div>
+                    <p id="plan-style-hint" style="font-size:12px;color:var(--ink-3);margin:0 0 4px;"></p>
+                    <p style="font-size:12px;color:var(--ink-3);margin:0 0 10px;">
+                        这套设置也作用于「先生」聊天。拆完先看，点「加入任务树」才写进去。
+                    </p>
+                    <input type="text" id="task-input" class="guofeng-input" placeholder="输入一个模糊目标，回车加入任务树">
+                    <div class="btn-group">
+                        <button onclick="addTaskFromInput()">加入任务树</button>
+                        <button onclick="aiBreakdown()">一键拆解</button>
+                        <button onclick="aiEstimate()">预估时长</button>
+                        <button onclick="showRestoreCard()">打断后复原</button>
+                    </div>
+                    <div id="ai-result-box" class="result-box">等待操作...</div>
+
+                    <!-- 长文速读：不新开页面，用同一套 AI 通道 -->
+                    <details style="margin-top:12px;" id="digest-panel">
+                        <summary style="font-size:13px;color:var(--ink-2);cursor:pointer;">长文速读 · 贴文字或传文件（PDF / Word / 图片）</summary>
+
+                        <!-- 文件入口。拖拽和点选走同一条解析路径，结果一样 -->
+                        <div class="digest-drop" id="digest-drop">
+                            <button class="mini-btn" id="digest-pick-btn" onclick="pickDigestFile()">选文件</button>
+                            <div class="digest-drop-text">
+                                <span>拖文件到这里，或点左边的「选文件」</span>
+                                <span class="meta">PDF、Word（.docx）、图片、txt / md / csv</span>
+                            </div>
+                            <div id="digest-file-tip" class="digest-file-tip" style="display:none;"></div>
+                        </div>
+
+                        <textarea id="digest-input" class="tt-textarea" rows="5" spellcheck="false"
+                            placeholder="也可以直接把要读的段落贴进来。摘要只输出要点，翻译保留原意不润色。"></textarea>
+                        <div class="btn-group" style="margin-top:8px;">
+                            <button class="mini-btn" onclick="aiDigest('summary')"
+                                title="只留结论，最多 5 条，每条一行">提炼要点</button>
+                            <button class="mini-btn" onclick="aiDigest('translate')"
+                                title="换成中文，不删内容、不加解释">译成中文</button>
+                            <button class="mini-btn" onclick="aiDigest('explain')"
+                                title="用你听得懂的话说明它在讲什么，带一个例子，200 字内">通俗解释</button>
+                        </div>
+                        <div id="digest-result" class="result-box" style="display:none;margin-top:8px;"></div>
+                    </details>
+                </div>
+            </div>
+
+            <!-- 今日三件事：解决"打开软件之后不知道先干哪个" -->
+            <div class="card" id="today-plan-card">
+                <h3>今日三件事 <span style="font-weight:400;font-size:12px;color:#999;">（在任务行点「今」加入，最多三件）</span></h3>
+                <div id="plan-warn"></div>
+                <div id="today-plan-list" class="plan-list"></div>
+            </div>
+
+            <div class="card">
+                <h3>任务树 <span style="font-weight:400;font-size:12px;color:#999;">（点「专注」选为本次目标，点 ＋ 加子任务）</span></h3>
+                <div id="task-tree" class="task-tree">
+                    <p class="empty-tip">还没有任务。上面输入目标，点「加入任务树」或「一键拆解」。</p>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>情绪与状态干预</h3>
+                <div class="btn-group">
+                    <button onclick="startBreathing()">焦虑呼吸引导</button>
+                    <button onclick="analyzeEmotion()">情绪文字自查</button>
+                </div>
+                <p style="font-size:12px;color:#999;margin-top:10px;">
+                    情绪自查只分析你输入的文字，不读摄像头、不录音。这是关键词计数，不是医学判断。
+                </p>
+
+                <div id="breath-box" style="display:none;text-align:center;margin-top:20px;">
+                    <!-- 放大到 1.8 倍是 144px，容器留 152px，缩放时不会顶到下面的文字 -->
+                    <div id="breath-stage" style="height:152px;display:flex;align-items:center;justify-content:center;">
+                        <div id="breath-circle" style="width:80px;height:80px;background:#91cc75;border-radius:50%;transition:transform 4s ease-in-out, background-color .4s ease;display:flex;justify-content:center;align-items:center;color:white;">吸气</div>
+                    </div>
+                    <p id="breath-text" style="color:#666;margin-top:6px;font-size:14px;">跟随圆圈，慢慢放松...</p>
+                    <button id="breath-stop" class="mini-btn" onclick="stopBreathing()" style="margin-top:14px;">退出</button>
+                </div>
+
+                <div class="chat-container" style="margin-top:15px;">
+                    <div id="chat-history" class="chat-history">
+                        <p style="color:var(--ink-3);">先生在此，静候佳音。</p>
+                    </div>
+                    <div class="chat-input-group">
+                        <input type="text" id="chat-input" class="guofeng-input" placeholder="比如：我学不进去了...">
+                        <button onclick="sendChat()">发送</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= 模块二 ================= -->
+        <div id="tab-module2" class="tab-pane">
+            <h2>模块二 · 防沉迷与系统级监控</h2>
+
+            <div class="card" style="border-left:4px solid #b9b0a2;">
+                <h3>这一页在看什么</h3>
+                <p style="font-size:13px;line-height:1.9;color:#666;">
+                    只看得到你切到了哪个程序，看不到里面的内容。
+                    <b>娱乐、社交、长时间离开电脑</b>算分心；切到 Word、PDF、编辑器不算。
+                    浏览器里在看什么，靠窗口标题认——B站、知乎、抖音这些标题里带站名的能认出来。
+                </p>
+                <details class="more-info">
+                    <summary>边界和做不到的事</summary>
+                    <p>
+                        判断分两件事：人在不在电脑前（多久没碰键鼠）、在电脑前时前面是什么程序
+                        （进程名 + 窗口标题，专注期间每 5 秒采一次）。
+                        不碰键鼠又没切程序时，系统分不清「在看纸质资料」和「人走了」——默认按人走了处理，
+                        勾上专注面板里的「纸面模式」这一类就不记。
+                    </p>
+                    <p>
+                        记录写的是「切到 B站 42 秒」这种事实，不是「你在看抖音」这种推断；同一个浏览器
+                        分不出用途时就写「在浏览器（用途不明）」。
+                    </p>
+                    <p>
+                        看不到网页正文、聊天记录、文档内容，拦不住别人的系统通知，也管不到你手机在干什么。
+                        进程识别依赖系统自带的 PowerShell，被安全策略禁掉时会退化成只知道人走没走。
+                    </p>
+                </details>
+            </div>
+
+            <!-- 网页哨兵：数据来自浏览器扩展，不是应用自己偷看的 -->
+            <div class="card">
+                <h3>网页哨兵 <span style="font-weight:400;font-size:12px;color:#999;">（可选 · 装了更准）</span></h3>
+                <p style="font-size:12px;color:var(--ink-3);margin:0 0 10px;line-height:1.8;">
+                    <b>只在专注期间记录。</b>没开始、或者暂停了，扩展发来的东西一律丢弃。
+                </p>
+
+                <!-- 扩展装起来必须开开发者模式，这是 Chromium 的规定，绕不过去。
+                     能省的是"找文件夹"和"敲地址"两步，所以这里给按钮和现成地址。
+                     同时说明白不装也能用——否则用户会以为不装这块功能就是废的 -->
+                <details class="more-info">
+                    <summary>装扩展要开开发者模式，为什么？</summary>
+                    <p>
+                        Chrome 和 Edge 只允许两种扩展：从商店装的，或者你自己指定一个本地文件夹。
+                        后者必须先在扩展页打开「开发者模式」，这是浏览器的安全规定，
+                        应用这边绕不过去——能做的只是把你送到正确的位置。
+                    </p>
+                    <p>
+                        <b>不装也能用。</b>桌面端本来就在读窗口标题：B站、知乎、抖音、小红书、
+                        YouTube 这些标题里带站名的，不装扩展一样能认出来，一样计入分心。
+                        装扩展补的是另外两个缺口：
+                        <b>标题里不带站名的</b>（教务系统、学校平台这类），以及<b>精确的域名</b>。
+                    </p>
+                    <div class="ext-steps">
+                        <div>1. 点下面「打开扩展文件夹」，记住这个窗口</div>
+                        <div>2. 浏览器地址栏输入 <code>chrome://extensions</code>（Edge 是 <code>edge://extensions</code>）</div>
+                        <div>3. 右上角打开「开发者模式」</div>
+                        <div>4. 点「加载已解压的扩展程序」，选第 1 步打开的那个文件夹</div>
+                    </div>
+                    <div class="ext-actions">
+                        <button class="mini-btn" onclick="openExtFolder()">打开扩展文件夹</button>
+                        <button class="mini-btn" onclick="copyExtPath()">复制路径</button>
+                        <span id="ext-tip" class="meta"></span>
+                    </div>
+                </details>
+
+                <!-- 端口被占用时这里会显红字。没有这一行，扩展不见效时用户完全查不出原因 -->
+                <div id="web-status" class="web-status-banner" style="display:none;"></div>
+                <div id="web-summary" class="web-summary"></div>
+                <div id="web-report-list" class="log-list">
+                    <p class="empty-tip">
+                        开始一次专注后，这里会出现今天专注期间上过的网站。没开始时一条都不记。
+                    </p>
+                </div>
+                <!-- AI 判站：规则表只能覆盖已知域名，判不出来的交给大模型。
+                     花钱的开关，必须能关，也必须说清发出去的是什么 -->
+                <label class="check-field" style="margin-top:12px;">
+                    <input type="checkbox" id="web-ai-toggle" onchange="onSiteAiChange(this)">
+                    用 AI 判断认不出的站点和软件
+                </label>
+                <p class="paper-hint" id="web-ai-hint" style="margin-left:26px;">
+                    网页发域名和标题，软件发产品名和厂商，都发给你自己配的大模型。
+                    同一个站或同一款软件只问一次。软件这边只采纳「是学习工具」这一个结论，
+                    判成娱乐会让分心次数变多，那条线由本地规则把关。没配 Key 时不发任何请求。
+                </p>
+
+                <p style="font-size:12px;color:#999;margin-top:10px;">
+                    只收域名、标题、停留秒数。不收正文和输入框内容。开关关着时数据不出本机。
+                </p>
+            </div>
+
+            <div class="grid-2">
+                <div class="card">
+                    <h3>今日分心记录</h3>
+                    <div id="distraction-log" class="log-list">
+                        <p class="empty-tip">今日没有分心记录。保持住。</p>
+                    </div>
+                    <!-- 补过原因之后在这里汇总。没有它，「补原因」只是一堆散着的标签，
+                         用户看不出填了有什么用 -->
+                    <div id="why-summary" class="why-summary"></div>
+                    <div class="btn-group" style="margin-top:14px;">
+                        <button class="js-distract" onclick="logDistractionManually()">记一次分心</button>
+                        <button onclick="renderDistractionLog()">刷新</button>
+                    </div>
+                    <p id="distract-hint" class="paper-hint flat" style="margin-top:8px;">
+                        记录只在专注中产生，所以「记一次分心」也只在专注中可点。
+                    </p>
+                </div>
+
+                <div class="card">
+                    <h3>最常去哪儿 <span style="font-weight:400;font-size:12px;color:#999;">（近 7 天，按站点或软件计）</span></h3>
+                    <ul id="top3-list" class="top3-list">
+                        <li class="empty-tip">近 7 天没有分心记录。</li>
+                    </ul>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>阈值设置</h3>
+                <div class="grid-2">
+                    <label class="field">
+                        <span>在娱乐/社交应用停留多少秒才记</span>
+                        <input type="number" id="set-light" min="3" max="120" value="15">
+                    </label>
+                    <label class="field">
+                        <span>浏览器分不出用途时，停留多少秒才记</span>
+                        <input type="number" id="set-heavy" min="10" max="600" value="60">
+                    </label>
+                </div>
+                <div class="btn-group" style="margin-top:14px;">
+                    <button onclick="saveThresholds()">保存阈值</button>
+                    <span id="threshold-tip" class="th-tip"></span>
+                </div>
+                <p style="font-size:12px;color:#999;margin-top:10px;">
+                    默认 15 秒 / 60 秒。调低更敏感，但切过去看一眼就回来也会被记。
+                    浏览器那条默认更宽，因为光看标题分不出你在查资料还是刷视频。
+                    这两条有先后关系（浏览器那条必须更宽），所以只有这一处还要点保存。
+                </p>
+                <p style="font-size:12px;color:#999;margin-top:6px;">
+                    「离开电脑」另算一条线：不碰键鼠超过
+                    <b id="away-sec-hint">300</b> 秒（约 <b id="away-min-hint">5</b> 分钟）记一次，计入分心。
+                    勾了「纸面模式」就不记。
+                </p>
+            </div>
+        </div>
+
+        <!-- ================= 模块三 ================= -->
+        <div id="tab-module4" class="tab-pane">
+            <h2>模块三 · 数据沉淀与复盘看板</h2>
+
+            <div class="card data-highlight">
+                <div class="data-item">
+                    <p>今日专注时长</p>
+                    <h2 id="today-focus-time" class="text-red">0 <span>分钟</span></h2>
+                </div>
+                <div class="divider"></div>
+                <div class="data-item">
+                    <p>今日完成次数</p>
+                    <h2 id="today-focus-count" class="text-blue">0 <span>次</span></h2>
+                </div>
+                <div class="divider"></div>
+                <div class="data-item" style="width:40%;">
+                    <p>今日目标达成率</p>
+                    <div class="progress-bg">
+                        <div id="goal-progress-bar" class="progress-fill"></div>
+                    </div>
+                    <p id="goal-progress-text" style="text-align:right;font-size:12px;margin-top:5px;">0%</p>
+                </div>
+            </div>
+
+            <div class="grid-2">
+                <!-- 无数据时的空状态：由 charts.js 给 body 挂 .charts-empty 来切换 -->
+                <div class="card chart-empty-hero">
+                    <div class="chart-empty-glyph">○ ○ ○</div>
+                    <h3>还没有可看的数据</h3>
+                    <p>完成一次专注，六张图会一起活过来。</p>
+                    <button onclick="goFocus()">去做一次专注</button>
+                </div>
+
+                <div class="card chart-card">
+                    <h3>可视化报表</h3>
+                    <div class="chart-container" id="chart-pie" style="height:220px;"></div>
+                    <div class="chart-container" id="chart-radar" style="height:260px;"></div>
+                    <!-- 五维怎么算的：图上五个数，光看图看不出 17 和 0 的差别在哪。
+                         口径写在这里，看的时候就在旁边，不用翻文档 -->
+                    <div id="radar-explain" class="radar-explain"></div>
+                    <div class="chart-container" id="chart-line" style="height:250px;"></div>
+                </div>
+
+                <div class="card chart-card">
+                    <h3>深度复盘</h3>
+                    <div class="chart-container" id="chart-funnel" style="height:220px;"></div>
+                    <div class="chart-container" id="chart-peak" style="height:220px;"></div>
+                    <div class="chart-container" id="chart-heatmap" style="height:240px;"></div>
+                </div>
+
+                <div class="card">
+                    <h3>你的高效时段</h3>
+                    <div id="best-hours" class="log-list">
+                        <p class="empty-tip">样本还不够。完成几次专注后，这里会告诉你哪个时段最坐得住。</p>
+                    </div>
+                    <p id="best-hours-tip" style="font-size:12px;color:var(--ink-3);margin-top:10px;"></p>
+                </div>
+
+                <div class="card">
+                    <h3>本周复盘</h3>
+                    <div id="week-report" class="week-report">
+                        <p class="empty-tip">这周还没有记录。完成一次专注之后这里会自动算出本周与上周同期的对比。</p>
+                    </div>
+                    <!-- 中断归因：读的是用户自己选的原因，不是猜的 -->
+                    <div id="abort-insight" style="margin-top:12px;"></div>
+                </div>
+
+                <div class="card">
+                    <h3>修习账单与导出</h3>
+                    <div class="btn-group" style="margin-bottom:15px;">
+                        <button onclick="exportCSV()">导出 CSV</button>
+                        <button onclick="exportJSONFile()">导出 JSON（完整备份）</button>
+                        <button onclick="pickImportJSON()">导入 JSON</button>
+                        <button onclick="generatePoster()">生成分享海报</button>
+                        <button onclick="annualReport()">修习白皮书</button>
+                        <button onclick="clearHistory()" style="color:#e74c3c;border-color:#e74c3c;">清空数据</button>
+                    </div>
+                    <!-- 隐藏的文件选择器，由「导入 JSON」按钮触发 -->
+                    <input type="file" id="import-json-file" accept=".json,application/json" style="display:none"
+                           onchange="onImportFileChange(this)">
+                    <p style="font-size:12px;color:#999;margin-bottom:12px;">
+                        JSON 用来换电脑搬数据，CSV 用来在 Excel 里看。导入按 id 合并，不覆盖已有记录。<br>
+                        每次导出都单独存一个文件（文件名带导出时分），不会盖掉上一次。
+                    </p>
+                    <div id="billing-diary" class="billing-diary">今日暂无修习账单。</div>
+                </div>
+
+                <div class="card">
+                    <h3>本月打卡</h3>
+                    <div id="calendar-box" class="calendar-box"></div>
+                    <p style="font-size:12px;color:#999;margin-top:12px;">
+                        只有真正完成的专注才点亮，中断的那次不算。
+                    </p>
+                </div>
+            </div>
+
+            <!-- 修习白皮书：原来是一个小弹窗，内容够但撑不开。挪成独立卡片，
+                 数字全部来自 Store，每一行都能在导出的 CSV 里对上 -->
+            <div class="card" id="annual-card">
+                <h3>修习白皮书</h3>
+                <div id="annual-body" class="annual-body"></div>
+                <div class="btn-group" style="margin-top:12px;">
+                    <button class="mini-btn" onclick="saveAnnualImage()">存成图片</button>
+                </div>
+                <p class="paper-hint flat" style="margin-top:6px;">
+                    存成一张竖版长图，写汇报、贴 PPT、发给别人都行。数字和上面完全一样；
+                    存完之后再补记录，图片不会跟着变，要重新存一次。
+                </p>
+            </div>
+        </div>
+
+        <!-- ================= 模块四 ================= -->
+        <div id="tab-module5" class="tab-pane">
+            <h2>模块四 · 自我管理与协同监督</h2>
+
+            <div class="grid-2">
+                <div class="card">
+                    <h3>修习等级</h3>
+                    <p style="font-size:13px;color:#666;">
+                        当前：<b id="level-name" style="color:#c84b31;font-size:16px;">初学</b>
+                        ｜累计 <b id="level-total">0</b> 分钟
+                    </p>
+                    <div class="progress-bg" style="margin:12px 0;">
+                        <div id="level-bar" class="progress-fill"></div>
+                    </div>
+                    <p id="level-next" style="font-size:12px;color:#999;">距下一级还差 300 分钟</p>
+
+                    <p style="margin-top:18px;font-size:13px;color:#666;">
+                        连续打卡：<b id="streak-days" style="color:#c84b31;font-size:16px;">0</b> 天
+                    </p>
+                    <!-- 补签卡入口。Store.useStreakCard() 一直有方法、streak.cards 一直有数据，
+                         但界面上没有地方点，等于这个功能不存在 -->
+                    <p id="streak-card-row" style="font-size:12px;color:var(--ink-3);margin-top:8px;"></p>
+
+                    <!-- 已拿到的挂一排；没拿到的收进「全部成就」，点开是一个弹窗。
+                         原来是卡内展开的 details——展开时左卡变成上千像素高，
+                         grid 把右边「今日一句」拉成一样高，语录被挤到卡片正中，
+                         上半张全空，看着就像那句没了。弹窗不改变页面高度，两侧都不动 -->
+                    <div id="badge-list" class="badge-list"></div>
+                    <button type="button" class="badge-book-entry" onclick="openBadgeBook()">
+                        全部成就
+                        <b id="badge-count">0 / 12</b>
+                        <span class="badge-book-hint">看怎么解锁</span>
+                    </button>
+                    <!-- 12 条仍在这里渲染，弹窗打开时把这份内容搬过去。
+                         放 hidden 而不是删掉：数据层和断言都认这一个容器 -->
+                    <div id="badge-book-list" class="badge-book-list" hidden></div>
+                </div>
+
+                <!-- 语录当题记，下面接一行这周的真实数据。
+                     原来只有一句语录 + 「每天换一句」：卡被左边的等级卡撑高，
+                     下半张全是空白，而且内容和等级/连续/成就不在一个话语体系 -->
+                <div class="card quote-card">
+                    <h3>今日一句</h3>
+                    <p id="quote-box" class="quote-text">
+                        不积跬步，无以至千里。
+                    </p>
+                    <div class="quote-week">
+                        <div class="quote-figs">
+                            <div class="quote-fig">
+                                <b id="quote-week-days">—</b>
+                                <span>这周天数</span>
+                            </div>
+                            <div class="quote-fig">
+                                <b id="quote-week-dur">—</b>
+                                <span>这周时长</span>
+                            </div>
+                        </div>
+                        <p id="quote-week-sub" class="quote-week-sub">坐下来 25 分钟，这里就有话说</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>艾宾浩斯复习队列</h3>
+                <div id="review-list" class="log-list">
+                    <p class="empty-tip">今天没有到期的复习。完成的任务会自动排入队列。</p>
+                </div>
+                <p style="font-size:12px;color:#999;margin-top:10px;">
+                    完成任务的当天起，按 1 / 2 / 4 / 7 / 15 / 30 天排期。
+                </p>
+            </div>
+
+        </div>
+
+        <!-- ================= 设置 =================
+             原来埋在「四 · 自我管理」最后，和等级、连续、成就、语录、复习队列
+             排在同一页，从页头滚到保存按钮是 1600 多像素。
+             搬出来单独一栏，并且取消「保存」按钮：改完就落盘。
+             输入框在回车或失焦时生效，勾选框、下拉、颜色是即时生效。 -->
+        <div id="tab-settings" class="tab-pane">
+            <h2>设置</h2>
+
+            <div class="settings-bar">
+                <span class="settings-bar-dot" aria-hidden="true"></span>
+                <span id="settings-saved">改动即时生效，没有「保存」按钮</span>
+                <span class="settings-bar-hint">输入框按回车或点一下别处就生效</span>
+            </div>
+
+            <div class="grid-2">
+                <div class="card">
+                    <h3>专注节奏</h3>
+                    <div class="grid-2">
+                        <label class="field">
+                            <span>每日目标（分钟）</span>
+                            <input type="number" id="set-goal" min="30" max="600" value="120">
+                        </label>
+                        <label class="field">
+                            <span>短休息（分钟）</span>
+                            <input type="number" id="set-break" min="1" max="30" value="5">
+                        </label>
+                        <label class="field">
+                            <span>长休息（分钟）</span>
+                            <input type="number" id="set-longbreak" min="5" max="60" value="15">
+                        </label>
+                        <label class="field">
+                            <span>几个专注后换长休息</span>
+                            <input type="number" id="set-longevery" min="2" max="8" value="4">
+                        </label>
+                    </div>
+                    <p class="paper-hint flat" style="margin-top:6px;">
+                        单次专注时长在开始前选（点圆盘就会弹），选完记住，这里不再重复设。
+                    </p>
+
+                    <label class="field" style="margin-top:14px;">
+                        <span>统计口径</span>
+                        <select id="set-mode" class="guofeng-select" style="margin:0;">
+                            <option value="normal">标准（中断只记已专注的分钟）</option>
+                            <option value="strict">严苛（中断即作废，不计分钟）</option>
+                            <option value="gentle">佛系（中断也按计划时长计入）</option>
+                        </select>
+                    </label>
+
+                    <div class="grid-2" style="margin-top:14px;">
+                        <label class="field">
+                            <span>给自己的奖励（留空不启用）</span>
+                            <input type="text" id="set-reward" placeholder="比如：看一集番">
+                        </label>
+                        <label class="field">
+                            <span>每完成几个专注解锁一次</span>
+                            <input type="number" id="set-reward-every" min="2" max="50" value="10">
+                        </label>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3>提醒</h3>
+
+                    <label class="check-field">
+                        <input type="checkbox" id="set-sedentary" checked>
+                        久坐提醒（只在你不专注、也不在休息时计时）
+                    </label>
+                    <label class="field" style="margin-top:8px;">
+                        <span>连续闲坐多久提醒一次（分钟）</span>
+                        <input type="number" id="set-sedentary-min" min="20" max="180" value="60">
+                    </label>
+                    <p class="paper-hint flat" style="margin-top:6px;">
+                        计时只在「没在专注、也不在休息」的时候走：一开始专注就暂停，
+                        一场结束进入休息时归零——那正好是起身的时机。
+                    </p>
+                    <p class="paper-hint flat" style="margin-top:4px;">
+                        所以它和成就里的「长坐一场 90 分钟」不冲突：那 90 分钟你在做事，
+                        中途不打断你；这条提醒管的是专注之外，你连着坐了多久。
+                    </p>
+
+                    <p class="card-sub">分心时怎么提醒你（四条通道各自可关）</p>
+                    <label class="check-field">
+                        <input type="checkbox" id="set-notify-desktop" checked> 系统通知（Windows 通知中心，切回来还能看到）
+                    </label>
+                    <label class="check-field">
+                        <input type="checkbox" id="set-notify-flash" checked> 任务栏闪烁（窗口在后台时唯一一定看得见的）
+                    </label>
+                    <label class="check-field">
+                        <input type="checkbox" id="set-notify-sound" checked> 提示音（两声短响，不依赖语音包）
+                    </label>
+                    <label class="check-field">
+                        <input type="checkbox" id="set-tts" checked> 语音播报（只在待够一段时间后才会说）
+                    </label>
+
+                    <label class="check-field" style="margin-top:12px;">
+                        <input type="checkbox" id="set-battery" checked> 拔掉电源时提醒一句
+                    </label>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>外观与氛围</h3>
+
+                <div class="grid-2">
+                    <label class="field">
+                        <span>日夜外观</span>
+                        <select id="set-daynight" class="guofeng-select" style="margin:0;"
+                                onchange="onDayNightChange(this)">
+                            <option value="auto">跟随当前时段</option>
+                            <option value="system">跟随系统（Windows 深浅色）</option>
+                            <option value="day">始终日间</option>
+                            <option value="night">始终夜间</option>
+                            <option value="custom">自定义色调</option>
+                        </select>
+                    </label>
+                    <label class="field">
+                        <span>色弱友好配色</span>
+                        <select id="set-colorblind" class="guofeng-select" style="margin:0;">
+                            <option value="off">关闭</option>
+                            <option value="on">开启（图表换高对比配色）</option>
+                        </select>
+                    </label>
+                </div>
+                <p id="daynight-hint" class="paper-hint flat" style="margin-top:6px;"></p>
+
+                <div id="custom-theme-row" class="custom-theme-row" style="display:none;">
+                    <label class="pick-field">
+                        <span>纸色</span>
+                        <input type="color" id="set-paper" class="color-pick" value="#f5f1e6"
+                               oninput="onCustomColorChange()">
+                    </label>
+                    <label class="pick-field">
+                        <span>强调色</span>
+                        <input type="color" id="set-accent" class="color-pick" value="#c84b31"
+                               oninput="onCustomColorChange()">
+                    </label>
+                    <button class="mini-btn" onclick="resetCustomTheme()">恢复默认</button>
+                </div>
+
+                <p class="card-sub">背景</p>
+                <div class="scene-picker" id="scene-picker">
+                    <div class="scene-chip" data-kind="ink" onclick="pickScene('ink', this)">
+                        <span class="glyph">墨</span>水墨
+                    </div>
+                    <div class="scene-chip" data-kind="sakura" onclick="pickScene('sakura', this)">
+                        <span class="glyph">樱</span>樱吹雪
+                    </div>
+                    <div class="scene-chip" data-kind="leaf" onclick="pickScene('leaf', this)">
+                        <span class="glyph">叶</span>落叶
+                    </div>
+                    <div class="scene-chip" data-kind="rain" onclick="pickScene('rain', this)">
+                        <span class="glyph">雨</span>细雨
+                    </div>
+                    <div class="scene-chip" data-kind="snow" onclick="pickScene('snow', this)">
+                        <span class="glyph">雪</span>落雪
+                    </div>
+                    <div class="scene-chip" data-kind="star" onclick="pickScene('star', this)">
+                        <span class="glyph">星</span>星空
+                    </div>
+                    <div class="scene-chip" data-kind="firefly" onclick="pickScene('firefly', this)">
+                        <span class="glyph">萤</span>流萤
+                    </div>
+                    <div class="scene-chip" data-kind="none" onclick="pickScene('none', this)">
+                        <span class="glyph">白</span>留白
+                    </div>
+                </div>
+
+                <div class="photo-box">
+                    <div class="photo-head">
+                        <span>自己的图片</span>
+                        <button class="mini-btn" onclick="pickWallpaper()">选一张</button>
+                        <button class="mini-btn" id="bg-clear-btn" onclick="clearWallpaper()">去掉</button>
+                        <span id="bg-photo-tip" class="meta"></span>
+                    </div>
+                    <p class="paper-hint flat" style="margin-top:4px;">
+                        会缩到 1920 像素宽存进本机（不联网、不上传），铺满窗口。
+                        上面那层「压暗」是为了让字看得清——压得越多，图片越淡。
+                    </p>
+                    <label class="field" style="margin-top:8px;">
+                        <span>图片压暗 <b id="bg-dim-val">55</b>%</span>
+                        <input type="range" id="set-photo-dim" min="0" max="80" step="5" value="55"
+                               oninput="onPhotoDimChange()">
+                    </label>
+                </div>
+
+                <div class="grid-2" style="margin-top:14px;">
+                    <label class="field">
+                        <span>粒子数量档位</span>
+                        <select id="set-quality" class="guofeng-select" style="margin:0;">
+                            <option value="full">完整</option>
+                            <option value="lite">精简（约半量，省电）</option>
+                        </select>
+                    </label>
+                    <label class="field">
+                        <span>当前时段</span>
+                        <input type="text" id="phase-now" readonly value="正午">
+                    </label>
+                </div>
+
+                <label class="check-field" style="margin-top:10px;">
+                    <input type="checkbox" id="set-particle"> 开启背景粒子
+                </label>
+                <label class="check-field">
+                    <input type="checkbox" id="set-glass"> 毛玻璃卡片
+                </label>
+                <label class="check-field">
+                    <input type="checkbox" id="set-fullmotion"> 完整动效（视差、磁吸、波纹）
+                </label>
+
+                <div class="btn-group" style="margin-top:14px;">
+                    <button class="mini-btn" onclick="previewPhase()">看一眼别的时段</button>
+                </div>
+                <p class="paper-hint flat" style="margin-top:8px;">
+                    「完整动效」关掉后，卡片不跟随鼠标倾斜、按钮不再吸附，动画时长压到 0.12 秒。
+                    低配机器或者觉得晃眼时关掉它。
+                </p>
+            </div>
+
+            <div class="card">
+                <h3>其他</h3>
+                <label class="check-field">
+                    <input type="checkbox" id="set-autostart"> 开机自动启动（仅打包版生效）
+                </label>
+                <label class="check-field">
+                    <input type="checkbox" id="set-protect"> 防截屏（开启后截图与录屏里本窗口是黑的）
+                </label>
+                <p id="hotkey-hint" class="paper-hint" style="margin-top:8px;"></p>
+
+                <!-- 数据在哪、版本多少。交付给别人时这两句是必须能答上来的，
+                     而且路径会随用户名变，不能写死 -->
+                <p class="card-sub" style="margin-top:14px;">版本与数据</p>
+                <p id="about-line" class="paper-hint flat">正在读取版本信息…</p>
+                <div class="btn-group" style="margin-top:8px;">
+                    <button class="mini-btn" onclick="openDataDir()">打开数据目录</button>
+                </div>
+                <p class="paper-hint flat" style="margin-top:6px;">
+                    所有记录都在这个文件夹里，不联网、不上传。换电脑时把整个文件夹拷过去，
+                    或者用上面「数据看板」里的导出 JSON。
+                </p>
+            </div>
+        </div>
+
+        <!-- ================= 课程表 ================= -->
+        <div id="tab-timetable" class="tab-pane">
+            <h2>课程表 · 自己填，不联网</h2>
+
+            <div class="card">
+                <h3><span id="tt-title">本周课表</span></h3>
+                <div id="tt-current" class="tt-current"></div>
+
+                <!-- 每周的课不一样（单双周、只上前八周、中途换教室的实验课），
+                     所以必须能一周一周翻着核对，不能只看「今天这一周」 -->
+                <div class="tt-nav">
+                    <button class="mini-btn" onclick="ttShiftWeek(-1)" title="看上一周">上一周</button>
+                    <span id="tt-week-label" class="tt-week-label">第 1 周</span>
+                    <button class="mini-btn" onclick="ttShiftWeek(1)" title="看下一周">下一周</button>
+                    <button class="mini-btn tt-back" id="tt-week-back" onclick="ttBackToNow()"
+                            style="display:none;">回到本周</button>
+                </div>
+
+                <p id="tt-week-hint" style="font-size:12px;color:var(--ink-3);margin:10px 0 12px;"></p>
+                <div id="tt-grid" class="tt-grid"></div>
+                <p style="font-size:12px;color:var(--ink-3);margin-top:10px;">
+                    只在本机，不上传。填了它，推荐「高效时段」时会避开你正在上课的时间。
+                </p>
+            </div>
+
+            <div class="card">
+                <h3>导入 .ics 课表文件</h3>
+                <p style="font-size:12px;color:var(--ink-3);line-height:1.9;margin-bottom:10px;">
+                    <strong>不接账号、不联网、不要密码。</strong>有 .ics 文件就选文件（手机日历、第三方课表导出的都行），
+                    没有就用下面那张粘贴卡。<br>
+                    节次按武大作息排（13 节，早八 8:00，晚课到 20:55）；别的学校对不上，用下面那张表手填。
+                </p>
+                <div class="btn-group">
+                    <button onclick="pickICSFile()">选择 .ics 文件</button>
+                </div>
+                <input type="file" id="tt-ics" accept=".ics,text/calendar" style="display:none;"
+                       onchange="onICSFileChange(this)">
+                <p id="tt-ics-tip" style="font-size:12px;color:var(--ink-3);margin-top:8px;"></p>
+            </div>
+
+            <div class="card">
+                <h3>从教务课表页拉全学期 <span class="tt-tag">武大 · 推荐</span></h3>
+                <p style="font-size:12px;color:var(--ink-3);line-height:1.9;margin-bottom:10px;">
+                    在课表页跑一段脚本，把<b>全学期</b>的课拉下来——分段授课、单双周都能分开。
+                    不接账号、不要密码：脚本在你自己浏览器里跑，应用只接收最后那份结果。
+                </p>
+
+                <details style="margin-bottom:12px;">
+                    <summary style="font-size:13px;color:var(--ink-2);cursor:pointer;">三步操作（点开看）</summary>
+                    <ol style="font-size:12px;color:var(--ink-3);line-height:2.1;margin:10px 0 0 18px;padding:0;">
+                        <li>点上面的<b>「打开教务系统」</b>（用你自己的浏览器，登录状态还是你的），登录后进「课表」，<b>翻到有课的那一周</b>（脚本靠这周的格子读「这课连上几节」）</li>
+                        <li>按 <code>F12</code> → 切到 <b>Console</b> 面板，粘贴脚本，回车。会打印进度和已用秒数——接口一次给整周时十几秒，只给一天时按天拉 126 次，校园网要几十秒</li>
+                        <li>回来点「粘贴结果并解析」；如果它提示「已生成课表文件」，就点「选文件导进来」，或者把下载的文件直接拖到下面的粘贴框里</li>
+                    </ol>
+                    <p style="font-size:12px;color:var(--ink-3);margin-top:8px;line-height:1.9;">
+                        第一次往 Console 粘贴会被拦，按提示手动敲一次「允许粘贴」（中文，不加引号）再粘。<br>
+                        剪贴板只在这两种情况下能用：Console 有焦点、脚本没跑太久。所以脚本跑完
+                        多半会改成<b>下载一个文件</b>——那条路不需要任何权限，最稳。<br>
+                        万一提示「有 N 次请求失败」，说明那几天可能缺课，直接再跑一次；提示
+                        「这几门课页面上没有对应的块」，把那门课所在的周翻出来再跑一遍。
+                    </p>
+                </details>
+
+                <div class="btn-group">
+                    <button onclick="openEdu()">打开教务系统</button>
+                    <button onclick="copyTtFetchScript()">复制抓取脚本</button>
+                    <button class="mini-btn" onclick="pasteTtFetchResult()">粘贴结果并解析</button>
+                    <button class="mini-btn" onclick="pickTtFile()">选文件导进来</button>
+                    <button class="mini-btn" onclick="toggleTtFetchScript()">看看脚本</button>
+                </div>
+                <input type="file" id="tt-fetch-file" accept=".csv,.txt,text/csv,text/plain" style="display:none;"
+                       onchange="onTtFileChange(this)">
+                <textarea id="tt-fetch-script" class="tt-textarea" rows="8" readonly
+                          spellcheck="false" style="display:none;margin-top:10px;"></textarea>
+                <p id="tt-fetch-tip" style="font-size:12px;color:var(--ink-3);margin-top:8px;"></p>
+            </div>
+
+            <div class="grid-2">
+                <div class="card">
+                    <h3>从教务系统粘贴</h3>
+                    <p style="font-size:12px;color:var(--ink-3);line-height:1.9;margin-bottom:8px;">
+                        <strong>Ctrl+A 全选、Ctrl+C 复制</strong>，整段粘进来。格式乱了也能认，
+                        解析完先给你看一眼，对得上再导入。
+                    </p>
+                    <textarea id="tt-paste" class="tt-textarea" rows="9" spellcheck="false"
+                        ondragover="event.preventDefault();" ondrop="onTtDrop(event)"
+                        placeholder="高等数学(上)&#9;[01-16周][星期一][第1-2节][教三楼201]&#9;张伟&#10;大学物理&#9;[01-16周][星期三][第3-4节][教二楼105]&#9;李娜&#10;&#10;或者整页课表直接全选复制，也认。脚本下载的 .csv 文件可以直接拖进来。"></textarea>
+                    <div class="btn-group" style="margin-top:10px;">
+                        <button onclick="previewTimetableText()">解析看看</button>
+                        <button class="mini-btn" onclick="fillTimetableSample()">填个示例</button>
+                    </div>
+                    <p id="tt-import-tip" style="font-size:12px;color:var(--ink-3);margin-top:8px;"></p>
+
+                    <!-- 解析结果先摆出来让人核对。
+                         宽容解析一定会认错，认错必须看得见，不能等导进去了
+                         才发现周三的课跑到周二 -->
+                    <div id="tt-preview" class="tt-preview" style="display:none;">
+                        <div class="tt-preview-head">
+                            <strong>认出 <span id="tt-preview-count">0</span> 门课</strong>
+                            <span id="tt-preview-mode" class="tt-preview-mode"></span>
+                        </div>
+                        <div id="tt-preview-list" class="tt-preview-list"></div>
+                        <div id="tt-preview-bad" class="tt-preview-bad"></div>
+                        <div class="btn-group" style="margin-top:10px;">
+                            <button onclick="confirmTtImport()">就是这些，导入</button>
+                            <button class="mini-btn" onclick="cancelTtImport()">再改改</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3>手动加一门</h3>
+                    <div class="grid-2">
+                        <label class="field">
+                            <span>课程名</span>
+                            <input type="text" id="tt-name" placeholder="高等数学">
+                        </label>
+                        <label class="field">
+                            <span>星期</span>
+                            <select id="tt-weekday" class="guofeng-select" style="margin:0;">
+                                <option value="1">周一</option>
+                                <option value="2">周二</option>
+                                <option value="3">周三</option>
+                                <option value="4">周四</option>
+                                <option value="5">周五</option>
+                                <option value="6">周六</option>
+                                <option value="7">周日</option>
+                            </select>
+                        </label>
+                        <label class="field">
+                            <span>开始节</span>
+                            <input type="number" id="tt-from" min="1" max="13" value="1">
+                        </label>
+                        <label class="field">
+                            <span>结束节</span>
+                            <input type="number" id="tt-to" min="1" max="13" value="2">
+                        </label>
+                        <label class="field">
+                            <span>地点</span>
+                            <input type="text" id="tt-place" placeholder="教三201">
+                        </label>
+                        <label class="field">
+                            <span>周次</span>
+                            <input type="text" id="tt-weeks" placeholder="1-16">
+                        </label>
+                    </div>
+                    <div class="btn-group" style="margin-top:12px;">
+                        <button onclick="addCourseFromForm()">加入课表</button>
+                    </div>
+                    <label class="field" style="margin-top:16px;">
+                        <span>学期第一周的周一</span>
+                        <input type="date" id="tt-term-start" onchange="onTermStartChange(this)">
+                    </label>
+                    <p style="font-size:12px;color:var(--ink-3);margin-top:6px;">
+                        填了才能按单双周过滤。不填就所有课都显示。
+                    </p>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>全部课程 <span id="tt-count" style="font-weight:400;font-size:12px;color:#999;"></span></h3>
+                <div id="tt-list" class="log-list">
+                    <p class="empty-tip">还没有课。上面粘贴一张表，或者手动加一门。</p>
+                </div>
+                <div class="btn-group" style="margin-top:12px;">
+                    <button class="mini-btn" onclick="clearTimetable()"
+                            style="color:#e74c3c;border-color:#e74c3c;">清空课表</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 沉浸模式的出口。没有它，用户只能重启应用 -->
+    <button id="immersive-exit" class="immersive-exit" onclick="toggleImmersive(false)"
+            style="display:none;">退出沉浸（Esc）</button>
+
+    <!-- 弹窗 -->
+    <div id="global-modal" class="modal-overlay">
+        <div class="modal-content">
+            <h3 id="modal-title">提示</h3>
+            <div id="modal-body" style="margin:20px 0;">内容</div>
+            <button class="btn-red" onclick="closeModal()">我知道了</button>
+        </div>
+    </div>
+
+    <div id="restore-modal" class="modal-overlay">
+        <div class="modal-content" style="border-color:#c84b31;">
+            <h3 style="color:#c84b31;">心流复原卡</h3>
+            <p>你上一次专注的是：</p>
+            <div id="restore-task-name" class="restore-task-box">暂无任务</div>
+            <p style="font-size:13px;color:#666;">闭上眼睛，吸气 3 秒，呼气 3 秒。然后继续。</p>
+            <button class="btn-red" onclick="document.getElementById('restore-modal').style.display='none'">我已平复</button>
+        </div>
+    </div>
+
+    <div id="poster-modal" class="modal-overlay">
+        <div class="modal-content" style="border-color:#c84b31;width:400px;">
+            <h3 id="poster-title" style="color:#c84b31;">修习海报</h3>
+            <p id="poster-sub" style="font-size:12px;color:#999;margin-top:4px;">750 × 1334，已按朋友圈竖版比例绘制</p>
+            <img id="poster-preview" alt="海报预览"
+                 style="width:100%;display:block;margin:12px 0;border:1px solid #e6ddcc;border-radius:4px;background:#f4f1e8;">
+            <div class="btn-group">
+                <button class="btn-blue" onclick="savePoster()">保存 PNG</button>
+                <button onclick="closePoster()">关闭</button>
+            </div>
+            <p id="poster-save-tip" style="font-size:12px;color:#999;margin-top:8px;"></p>
+        </div>
+    </div>
+
+    <div id="stayup-modal" class="modal-overlay">
+        <div class="modal-content" style="border-color:#5470c6;">
+            <h3 style="color:#5470c6;">夜深了，该歇息了</h3>
+            <p>这个点还在做事，明天的专注力会明显下降。数据说：你今天已经够久了。</p>
+            <button class="btn-blue" onclick="document.getElementById('stayup-modal').style.display='none'">这就去睡</button>
+        </div>
+    </div>
+
+    <script src="js/ai-client.js"></script>
+    <script src="js/store.js"></script>
+    <script src="js/apprules.js"></script>
+    <script src="js/ics.js"></script>
+    <script src="js/ttparse.js"></script>
+    <script src="js/charts.js"></script>
+    <script src="js/monitor.js"></script>
+    <!-- atmosphere 必须在 main.js 之前：main.js 的 DOMContentLoaded 里就要用它 -->
+    <script src="js/audio.js"></script>
+    <script src="js/atmosphere.js"></script>
+    <script src="js/main.js"></script>
+    <script src="js/webreport.js"></script>
+    <script src="js/ai-panel.js"></script>
+    <script src="js/prompts.js"></script>
+</body>
+</html>

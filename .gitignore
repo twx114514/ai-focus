@@ -1,0 +1,28 @@
+# 依赖与构建产物
+node_modules/
+dist/
+
+# 安装包产物。112 MB 的单文件放进仓库，第一次 push 就会被 GitHub 拒绝
+# （单文件上限 100 MB），而且每改一版就多一份。走 Releases 发。
+release/
+
+# 含密钥的本地配置，绝不提交
+config.local.json
+
+# 联调产物：只留测试脚本和夹具，Electron 跑测试产生的用户数据目录全部排除。
+# .udata-* 每个 7-8 MB、几十个，加起来 3.7 GB、5.5 万个文件
+.verify/*
+!.verify/*.js
+!.verify/fixtures/
+!.verify/fixtures/**
+.verify/.udata*/
+.verify/.asar-src/
+
+# 系统垃圾
+.DS_Store
+Thumbs.db
+npm-debug.log*
+*.log
+
+# 离线打包的暂存目录（pack-offline.js 每次新建一个）
+.stage-app-*/
