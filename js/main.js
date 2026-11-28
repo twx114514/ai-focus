@@ -2406,24 +2406,33 @@ function renderTimetable() {
             // 不弹窗是因为弹窗底部那个「我知道了」会让人以为已经保存了。
             if (c.id === ttEditId) {
                 return `
-            <div class="log-row">
-                <span>${WEEKDAY_NAMES[Number(c.weekday) - 1] || '?'} 第
-                    <input type="number" id="tt-edit-from" min="1" max="13" value="${c.from}"
-                           style="width:48px;padding:2px 4px;">
-                    <input type="number" id="tt-edit-to" min="1" max="13" value="${c.to}"
-                           style="width:48px;padding:2px 4px;"> 节</span>
-                <span>${escapeHTML(c.name)}</span>
-                <button type="button" class="mini-btn" onclick="saveTtEdit('${c.id}')">保存</button>
-                <button type="button" class="mini-btn" onclick="cancelTtEdit()">取消</button>
+            <div class="log-row tt-course-row is-editing">
+                <span class="tt-when">${WEEKDAY_NAMES[Number(c.weekday) - 1] || '?'}</span>
+                <span class="tt-what">
+                    第
+                    <input type="number" id="tt-edit-from" min="1" max="13" value="${c.from}">
+                    到
+                    <input type="number" id="tt-edit-to" min="1" max="13" value="${c.to}">
+                    节 · ${escapeHTML(c.name)}
+                </span>
+                <span class="tt-ops">
+                    <button type="button" class="mini-btn tt-fix" onclick="saveTtEdit('${c.id}')">保存</button>
+                    <button type="button" class="mini-btn" onclick="cancelTtEdit()">取消</button>
+                </span>
             </div>`;
             }
 
+            // 按钮包在 .tt-ops 里，不直接当 flex 子项：
+            // 原来是四个同级元素，「课名」那格没设 min-width，行一窄就把
+            // 两个按钮顶到可视区外面去，界面上看着像根本没有这个入口。
             return `
-            <div class="log-row">
-                <span>${WEEKDAY_NAMES[Number(c.weekday) - 1] || '?'} 第${c.from}-${c.to}节</span>
-                <span>${escapeHTML(c.name)}${c.place ? ' · ' + escapeHTML(c.place) : ''}${c.weeks ? ' · ' + escapeHTML(c.weeks) + '周' : ''}${on ? '' : ' <em class="tt-off">这周不上</em>'}</span>
-                <button type="button" class="mini-btn" onclick="editCourseTime('${c.id}')">改</button>
-                <button type="button" class="mini-btn" onclick="deleteCourse('${c.id}')">删除</button>
+            <div class="log-row tt-course-row">
+                <span class="tt-when">${WEEKDAY_NAMES[Number(c.weekday) - 1] || '?'} 第${c.from}-${c.to}节</span>
+                <span class="tt-what">${escapeHTML(c.name)}${c.place ? ' · ' + escapeHTML(c.place) : ''}${c.weeks ? ' · ' + escapeHTML(c.weeks) + '周' : ''}${on ? '' : ' <em class="tt-off">这周不上</em>'}</span>
+                <span class="tt-ops">
+                    <button type="button" class="mini-btn tt-fix" onclick="editCourseTime('${c.id}')">改节次</button>
+                    <button type="button" class="mini-btn" onclick="deleteCourse('${c.id}')">删除</button>
+                </span>
             </div>`;
         }).join('');
     }
@@ -2778,14 +2787,25 @@ function buildTtFetchScript() {
   })();
 
   const dayName = n => "周" + "一二三四五六日".charAt(n - 1);
-  if (cards.length) {
-    console.log("页面读到 " + cards.length + " 个课程块"
-      + (rowH ? "，按块高算出每节 " + Math.round(rowH) + "px" : "，没能算出每节多高")
-      + (spanFixed.length ? "；" + spanFixed.length + " 个块的节数按块高校正过" : ""));
-    if (!rowH) console.log("★ 块高和卡上写的节数对不上，算不出每节多高，同名课的跨度只能按唯一值猜");
-  } else {
-    console.log("★ 页面上没有课程块。把课表翻到有课的一周再跑一次，否则跨度只能按 2 节算。");
+  // 没有课程块就停在这里，一条都不输出。
+  //
+  // 不在「课表」页时页面上一个课程块都没有；在课表页但这一周本来没课
+  // （军训、假期、学期初）时也一样。这两种情况下继续往下跑，接口照样
+  // 能把记录全拉回来，但「每门上几节」只能全部退回 2 节——三节的课
+  // 就是这么变成两节的，而且输出看起来完全正常，事后没人会怀疑到这一步。
+  // 宁可什么都不给。
+  if (!cards.length) {
+    console.log("✗ 这个页面上没读到课程块，已停止，什么都没输出。");
+    console.log("  1) 先在教务里点开「课表」——不在课表页，脚本读不到每门上几节；");
+    console.log("  2) 已经在课表页的话，翻到有课的那一周（比如第 6 周）再跑。");
+    console.log("  这两条都不满足时硬导，会把三节的课全写成两节。");
+    return;
   }
+
+  console.log("页面读到 " + cards.length + " 个课程块"
+    + (rowH ? "，按块高算出每节 " + Math.round(rowH) + "px" : "，没能算出每节多高")
+    + (spanFixed.length ? "；" + spanFixed.length + " 个块的节数按块高校正过" : ""));
+  if (!rowH) console.log("★ 块高和卡上写的节数对不上，算不出每节多高，同名课的跨度只能按唯一值猜");
 
   const post = (date, dt) => fetch(API, {
     method: "POST", credentials: "include",

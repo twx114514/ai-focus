@@ -726,6 +726,64 @@ button {
     flex-shrink: 0;
 }
 
+/* ---- 「全部课程」的每一行 ------------------------------------------------
+   以前这行是「时间」「课名」「改」「删除」四个平级 flex 子项，课名那格
+   没设 min-width，行一窄就被撑开、把两个按钮顶出可视区——界面上看着
+   像根本没有修改入口。现在课名 flex:1 且可收缩，按钮成组贴在右边。 */
+.tt-course-row > .tt-when {
+    flex: 0 0 auto;
+    color: var(--ink-3, #999);
+    font-variant-numeric: tabular-nums;
+}
+
+.tt-course-row > .tt-what {
+    flex: 1 1 auto;
+    min-width: 0;
+    word-break: break-all;
+}
+
+.tt-course-row > .tt-ops {
+    flex: 0 0 auto;
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+/* 「改节次」是这一行唯一能修错的地方，做成红的会有「危险操作」的错觉，
+   但也不能跟「删除」一样灰。用 accent 的淡底 + 描边，扫一眼能看见。 */
+.tt-course-row .tt-fix {
+    border-color: rgba(var(--accent-rgb, 200, 75, 49), 0.5);
+    color: var(--accent, #c84b31);
+    background: rgba(var(--accent-rgb, 200, 75, 49), 0.07);
+}
+
+.tt-course-row .tt-fix:hover {
+    background: rgba(var(--accent-rgb, 200, 75, 49), 0.16);
+}
+
+.tt-course-row.is-editing .tt-what {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+}
+
+/* 固定宽度且不许收缩：交给浏览器自动算宽度时它会被压成一条缝，
+   两位数只露出头一个字，看着像「3」而不是「13」 */
+.tt-course-row.is-editing .tt-what input {
+    flex: 0 0 54px;
+    width: 54px;
+    min-width: 54px;
+    padding: 2px 4px;
+    font-family: inherit;
+    font-size: 13px;
+    text-align: center;
+    border: 1px solid var(--line, #e0d8c8);
+    border-radius: 4px;
+    background: var(--card, #fff);
+    color: var(--ink-1, #333);
+}
+
 /* ==========================================================================
    徽章
    ========================================================================== */

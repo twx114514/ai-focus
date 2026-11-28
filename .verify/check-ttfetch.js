@@ -135,6 +135,16 @@ app.whenReady().then(async () => {
     ok('分不出跨度时明确报出来', scriptText.indexOf('算不出「上几节」') >= 0);
     ok('把同名课分了哪些跨度打出来让人核对', scriptText.indexOf('同名课按「画在第几行」分的跨度') >= 0);
 
+    // ---- 3c. 不在课表页就一条都不输出 ----
+    // 页面上没有课程块时（不在课表页 / 这一周没课），继续拉接口只会产出
+    // 一张「全部按 2 节」的课表——三节的课就这么静默变两节，且输出看着正常。
+    // 所以必须在请求发出之前 return，而不是只打一句提示继续跑。
+    const stopAt = scriptText.indexOf('没读到课程块，已停止');
+    const firstReq = scriptText.indexOf('const post = (date, dt) => fetch');
+    ok('没读到课程块时中止（不是只警告）',
+        stopAt >= 0 && scriptText.indexOf('return;', stopAt) > stopAt);
+    ok('中止发生在发出任何请求之前', stopAt >= 0 && firstReq > stopAt, 'stop=' + stopAt + ' req=' + firstReq);
+
     // ---- 3d. 交付：下载兜底 ----
     // 上一版的三条复制路径在真 Chrome 里全挂了：copy() 取不到，
     // clipboard/execCommand 要用户手势，而脚本 await 了半分钟，手势早过期

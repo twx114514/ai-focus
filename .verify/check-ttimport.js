@@ -198,10 +198,21 @@ app.whenReady().then(async () => {
         // 列表里要有「改」按钮，并且点了能出数字框
         const btns = [].slice.call(document.querySelectorAll('#tt-list .mini-btn'))
             .map((b) => b.textContent.trim());
+
+        // 「改 / 删除」要在同一组（.tt-ops）里：以前是四个平级 flex 子项，
+        // 课名那格没设 min-width，行一窄就把按钮顶到可视区外面
+        const ops = document.querySelector('#tt-list .tt-ops');
+        const grouped = !!ops && ops.querySelectorAll('button').length === 2;
+
+        // 再量一遍：每个按钮的右边缘不能超出列表的可视右边界
+        const listBox = document.getElementById('tt-list').getBoundingClientRect();
+        const overflow = [].slice.call(document.querySelectorAll('#tt-list .tt-ops button'))
+            .filter((b) => b.getBoundingClientRect().right > listBox.right + 1).length;
+
         window.editCourseTime(id);
         const fromBox = document.getElementById('tt-edit-from');
         const toBox = document.getElementById('tt-edit-to');
-        if (!fromBox || !toBox) return { btns: btns, input: false };
+        if (!fromBox || !toBox) return { btns: btns, input: false, grouped: grouped, overflow: overflow };
 
         fromBox.value = '3';
         toBox.value = '5';
@@ -212,17 +223,40 @@ app.whenReady().then(async () => {
         return {
             btns: btns,
             input: true,
+            grouped: grouped,
+            overflow: overflow,
             stored: c.from + '-' + c.to,
             stillEditing: !!document.getElementById('tt-edit-from'),
             grid: cell ? (cell.style.gridRow || '') : 'none',
         };
     })()`);
-    ok('课程列表里有「改」按钮', (fix.btns || []).indexOf('改') >= 0, JSON.stringify(fix.btns));
-    ok('点「改」出两个节次输入框', fix.input === true);
+    ok('课程列表里有「改节次」入口', (fix.btns || []).indexOf('改节次') >= 0, JSON.stringify(fix.btns));
+    ok('「改节次」和「删除」成组贴在行尾', fix.grouped === true);
+    ok('按钮没被挤出列表可视区（1280 宽）', fix.overflow === 0, 'overflow=' + fix.overflow);
+    ok('点「改节次」出两个节次输入框', fix.input === true);
     ok('改完存进数据：3-5 节', fix.stored === '3-5', fix.stored);
     ok('保存后退出编辑态', fix.stillEditing === false);
     // 第 1 行是表头，所以第 3 节从第 4 行起；跨到第 5 节末尾 = 第 7 行前
     ok('课表格子跟着跨三行（第 4 行到第 7 行前）', /^4\s*\/\s*7$/.test(String(fix.grid).trim()), fix.grid);
+
+    // 窄窗口：按钮被顶出去过一次，就得锁住。960 是常见的小笔记本分屏宽度
+    win.setSize(960, 900);
+    await new Promise((r) => setTimeout(r, 400));
+    const narrow = await js(`(function(){
+        renderTimetable();
+        const list = document.getElementById('tt-list');
+        const lb = list.getBoundingClientRect();
+        const btns = [].slice.call(list.querySelectorAll('.tt-ops button'));
+        return {
+            n: btns.length,
+            out: btns.filter((b) => b.getBoundingClientRect().right > lb.right + 1).length,
+            scrollW: list.scrollWidth,
+            clientW: list.clientWidth,
+        };
+    })()`);
+    ok('960 宽侧栏下按钮仍在可视区', narrow.n >= 2 && narrow.out === 0, JSON.stringify(narrow));
+    win.setSize(1280, 1040);
+    await new Promise((r) => setTimeout(r, 300));
 
     const pass = results.filter((r) => r.pass).length;
     console.log('');
