@@ -164,10 +164,18 @@ app.whenReady().then(async () => {
     // 导航序号
     // 第 21 轮：侧栏多了一个齿轮「设置」入口。它不是模块，取文本时要把 ⚙ 归一掉，
     // 顺序和文字照样逐字比对
-    const nav = await js(`[...document.querySelectorAll('.nav-btn')]
+    // 2026-11-30：又多了「退出应用」。这条断言比的是「五个模块 + 设置」的
+    // 顺序，退出是应用级动作，不参与编号，直接排除
+    const nav = await js(`[...document.querySelectorAll('.nav-btn:not(.nav-btn-quit)')]
         .map(b=>b.textContent.replace(/[ \\t\\r\\n]+/g,'').replace(/^⚙/,''))`);
     ok('导航序号连续', JSON.stringify(nav) === JSON.stringify(['一·AI辅助', '二·防沉迷', '三·数据看板', '四·自我管理', '五·课程表', '设置']),
         nav.join(' / '));
+
+    const quitEntry = await js(`(function(){
+        const b = document.querySelector('.nav-btn-quit');
+        return b ? b.textContent.replace(/\\s+/g,'') : '';
+    })()`);
+    ok('退出应用在设置之后，且不算模块编号', /退出应用/.test(quitEntry), quitEntry);
 
     // favicon
     const fav = await js(`(function(){

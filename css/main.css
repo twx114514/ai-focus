@@ -1677,3 +1677,118 @@ button[disabled]:hover {
 }
 
 .why-rest { color: var(--ink-3); }
+
+/* ==========================================================================
+   轻提示（toast）
+   目前只有「解锁成就」用。放右下角、不拦交互、不要求点「知道了」——
+   成就被看见就够了，不值得用一次打断去换。
+   ========================================================================== */
+.toast-stack {
+    position: fixed;
+    right: 22px;
+    /* 让开右下角那个 AI 悬浮球（右22/底22，直径46）。压在它身上会同时
+       挡住两个东西：成就看不见、球也点不准 */
+    bottom: 86px;
+    z-index: 9000;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    pointer-events: none;
+}
+
+.badge-toast {
+    position: relative;
+    pointer-events: auto;
+    min-width: 210px;
+    max-width: 300px;
+    padding: 12px 30px 12px 14px;
+    border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+    border-left: 3px solid var(--accent);
+    background: var(--card);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+    animation: badge-toast-in 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+
+.badge-toast.is-out {
+    animation: badge-toast-out 0.3s ease forwards;
+}
+
+@keyframes badge-toast-in {
+    from { opacity: 0; transform: translateY(14px) scale(0.97); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes badge-toast-out {
+    to { opacity: 0; transform: translateY(8px); }
+}
+
+.badge-toast-head {
+    font-size: 11.5px;
+    letter-spacing: 0.08em;
+    color: var(--accent);
+}
+
+.badge-toast-names {
+    margin-top: 4px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.badge-toast-names b {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--ink-1);
+}
+
+.badge-toast-desc {
+    margin-top: 5px;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--ink-3);
+}
+
+.badge-toast-x {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    line-height: 18px;
+    border: none;
+    background: transparent;
+    color: var(--ink-3);
+    font-size: 16px;
+    cursor: pointer;
+}
+
+.badge-toast-x:hover { color: var(--ink-1); }
+
+/* --------------------------------------------------------------------------
+   彻底退出
+   侧边栏那个做得小一号、灰一档：它是「退路」，不该和五个功能入口抢视觉。
+   悬停才给朱砂底——说明它确实是一条会关掉东西的路。
+   -------------------------------------------------------------------------- */
+.nav-btn-quit {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 20px;
+    font-size: 13.5px;
+    /* 比正文灰再亮一档：13.5px 的字在 #2c3e50 上用 #7f8a93 只有 3.5:1，
+       看得见但费劲。退路也得看得清 */
+    color: #96a1aa;
+}
+
+.nav-btn-quit:hover {
+    background: rgba(200, 75, 49, 0.22);
+    border-left: 4px solid #c84b31;
+    color: #ffd9d0;
+}
+
+.btn-quit-app {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+    color: var(--accent);
+}

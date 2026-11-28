@@ -179,6 +179,15 @@ contextBridge.exposeInMainWorld('host', {
     /** 在资源管理器里打开数据目录（备份 = 把这个文件夹拷走） */
     openDataDir: () => ipcRenderer.invoke('host:open-data-dir'),
 
+    /**
+     * 彻底退出。
+     *
+     * 页面里的按钮不能直接 window.close()：那个走的是窗口的 close 事件，
+     * 而 close 被「收进托盘」接管了——点了没反应。必须让主进程置 isQuitting
+     * 再 app.quit()，才走得干净（注销快捷键、关端口、冲盘）
+     */
+    quit: () => ipcRenderer.invoke('host:quit'),
+
     /** 系统当前是不是深色 */
     systemTheme: () => ipcRenderer.invoke('host:system-theme'),
 

@@ -88,15 +88,25 @@ app.whenReady().then(async () => {
     const nav = await js(`(function(){
         const btns = [...document.querySelectorAll('.nav-btn')];
         const gear = document.querySelector('.nav-btn-gear');
+        const quit = document.querySelector('.nav-btn-quit');
         return {
             count: btns.length,
             gearText: gear ? gear.innerText.replace(/\\s+/g, '') : '',
-            isLast: gear ? btns[btns.length - 1] === gear : false,
+            // 设置原来是最末一个；2026-11-30 起它后面多了一个「退出应用」。
+            // 断言改成「设置之后只剩退出」，而不是「设置必须最后」——
+            // 后者在这轮加退出入口之后就成了假失败
+            gearAt: gear ? btns.indexOf(gear) : -1,
+            afterGear: gear ? btns.slice(btns.indexOf(gear) + 1)
+                .map((b) => b.innerText.replace(/\\s+/g, '')) : [],
+            quitText: quit ? quit.innerText.replace(/\\s+/g, '') : '',
             sepBefore: !!(gear && gear.previousElementSibling && gear.previousElementSibling.classList.contains('nav-sep')),
-            moduleTitles: btns.filter((b) => !b.classList.contains('nav-btn-gear')).map((b) => b.innerText.trim()),
+            moduleTitles: btns.filter((b) => !b.classList.contains('nav-btn-gear')
+                && !b.classList.contains('nav-btn-quit')).map((b) => b.innerText.trim()),
         };
     })()`);
-    ok('侧栏最下面多了一个「设置」入口', nav.isLast && /设置/.test(nav.gearText), nav.gearText);
+    ok('侧栏有「设置」入口，且它之后只有「退出应用」',
+        /设置/.test(nav.gearText) && nav.afterGear.length === 1 && /退出应用/.test(nav.afterGear[0]),
+        nav.gearText + ' → ' + nav.afterGear.join(','));
     ok('设置和五个模块之间有一条分隔线', nav.sepBefore);
     ok('五个模块的编号没被打乱', nav.moduleTitles.length === 5
         && nav.moduleTitles[4].indexOf('课程表') >= 0, nav.moduleTitles.join(' | '));
@@ -275,8 +285,9 @@ app.whenReady().then(async () => {
         pickScene('ink', document.querySelector('#scene-picker [data-kind="ink"]'));
         return { chips, out, saved: Store.settings.sceneKind };
     })()`);
-    ok('场景从 5 个加到 8 个', scenes.chips.length === 8, scenes.chips.join(','));
+    ok('场景从 5 个加到 10 个', scenes.chips.length === 10, scenes.chips.join(','));
     ok('新加的落雪 / 星空 / 流萤都在', ['snow', 'star', 'firefly'].every((k) => scenes.chips.indexOf(k) >= 0), scenes.chips.join(','));
+    ok('再加的浮尘 / 涟漪也在', ['dust', 'ripple'].every((k) => scenes.chips.indexOf(k) >= 0), scenes.chips.join(','));
     ok('点落雪真的有粒子在跑', scenes.out.snow.kind === 'snow' && scenes.out.snow.n > 0, JSON.stringify(scenes.out.snow));
     ok('点星空真的有粒子在跑', scenes.out.star.kind === 'star' && scenes.out.star.n > 0, JSON.stringify(scenes.out.star));
     ok('点流萤真的有粒子在跑', scenes.out.firefly.kind === 'firefly' && scenes.out.firefly.n > 0, JSON.stringify(scenes.out.firefly));

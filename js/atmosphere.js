@@ -239,6 +239,31 @@
         return c;
     }
 
+    /**
+     * 浮尘：一束光里飘的细灰。
+     *
+     * 比雪还小、比雪还淡：这个场景的全部意义是「空气在动」，不是「有东西在掉」。
+     * 只要有一颗粒子让人看清楚轮廓，它就从氛围变成了干扰。
+     */
+    function spriteDust(dark) {
+        const key = dark ? 'dust:d' : 'dust:l';
+        if (sprites[key]) return sprites[key];
+        const s = 24;
+        const c = makeCanvas(s);
+        const g = c.getContext('2d');
+        const r = s / 2;
+        // 深色底：暖白的一点微光；浅色纸：偏暖的褐，白点在米色纸上等于没有
+        const core = dark ? '255, 244, 214' : '150, 122, 82';
+        const rg = g.createRadialGradient(r, r, 0, r, r, r);
+        rg.addColorStop(0.00, `rgba(${core}, 0.95)`);
+        rg.addColorStop(0.40, `rgba(${core}, 0.32)`);
+        rg.addColorStop(1.00, `rgba(${core}, 0)`);
+        g.fillStyle = rg;
+        g.fillRect(0, 0, s, s);
+        sprites[key] = c;
+        return c;
+    }
+
     // -----------------------------------------------------------------------
     // 粒子
     // -----------------------------------------------------------------------
@@ -321,6 +346,38 @@
                 return;
             }
 
+            if (this.kind === 'dust') {
+                // 浮尘不走「从上方飘下来」那一套：它悬在空气里，只随气流挪一点。
+                // 初速给到 ±7，屏幕宽 1200 时横穿要将近三分钟，几乎看不出在动
+                this.x = rnd() * w;
+                this.y = rnd() * h;
+                this.vy = (rnd() - 0.5) * 7;
+                this.vx = (rnd() - 0.5) * 5;
+                this.scale = 0.35 + rnd() * 0.95;
+                this.alpha = 0.14 + rnd() * 0.26;
+                this.rot = 0;
+                this.vr = 0;
+                this.wobble = rnd() * Math.PI * 2;
+                return;
+            }
+
+            if (this.kind === 'ripple') {
+                // 涟漪：位置不动，靠 rot 当「扩散到第几成」的进度条。
+                // 每圈寿命 5-9 秒，扩散半径 90-180，稀疏到平均一屏七八圈——
+                // 密了就成了雨点打在水面上，不是纸上的一点回声
+                this.x = rnd() * w;
+                this.y = rnd() * h;
+                this.vy = 0;
+                this.vx = 0;
+                this.rot = seeded ? rnd() * 0.7 : 0;
+                this.vr = 0;
+                this.life = 5 + rnd() * 4;
+                this.scale = 90 + rnd() * 90;
+                this.alpha = 0.10 + rnd() * 0.10;
+                this.wobble = 0;
+                return;
+            }
+
             this.vy = 26 + rnd() * 44;
             this.vx = (rnd() - 0.5) * 26;
             // 片子要小。0.5 以上就有一枚硬币那么大，飘过去会在字上盖一块
@@ -370,6 +427,26 @@
                 return;
             }
 
+            if (this.kind === 'dust') {
+                // 两个不同频率的正弦叠加，轨迹就不是标准圆或正弦线。
+                // 只用一条 sin 的话，盯久了能看出粒子在走波浪，很像程序
+                this.x += (this.vx + Math.sin(this.wobble * 0.6) * 6) * t;
+                this.y += (this.vy + Math.cos(this.wobble * 0.43) * 5) * t;
+                // 出界就从另一边补回来。尘埃不该有「飘走」这件事——屏幕外
+                // 也是同一间屋子，粒子数掉了会更明显
+                if (this.x < -30) this.x = w + 30;
+                else if (this.x > w + 30) this.x = -30;
+                if (this.y < -30) this.y = h + 30;
+                else if (this.y > h + 30) this.y = -30;
+                return;
+            }
+
+            if (this.kind === 'ripple') {
+                this.rot += t / this.life;
+                if (this.rot >= 1) this.respawn(w, h, false);
+                return;
+            }
+
             this.y += this.vy * t;
             this.x += (this.vx + Math.sin(this.wobble) * 22) * t;
             this.rot += this.vr * t;
@@ -377,13 +454,35 @@
         }
 
         draw(ctx) {
+            // 涟漪不是贴图，是两条弧：先单独画完，不走下面那套「取图-旋转-缩放」
+            if (this.kind === 'ripple') {
+                const p = Math.max(0, Math.min(1, this.rot));
+                const r = this.scale * p;
+                // sin(πp) 让它在出生和消失两端都是全透明，不会出现一个硬边圆
+                // 突然出现或突然断掉
+                const fade = Math.sin(Math.PI * p);
+                ctx.globalAlpha = this.alpha * fade;
+                ctx.strokeStyle = darkNow ? 'rgba(224, 236, 248, 1)' : 'rgba(118, 130, 146, 1)';
+                ctx.lineWidth = 1.1;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, r, 0, Math.PI * 2);
+                ctx.stroke();
+                // 第二圈小一号、淡一半：单圈看着像选中框，双圈才像水面
+                ctx.globalAlpha *= 0.45;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, r * 0.7, 0, Math.PI * 2);
+                ctx.stroke();
+                return;
+            }
+
             const img = this.kind === 'rain' ? spriteRain()
                 : this.kind === 'ink' ? spriteInk()
                     : this.kind === 'sakura' ? spritePetal()
                         : this.kind === 'snow' ? spriteSnow(darkNow)
                             : this.kind === 'star' ? spriteStar(darkNow)
                                 : this.kind === 'firefly' ? spriteFirefly(darkNow)
-                                    : spriteLeaf();
+                                    : this.kind === 'dust' ? spriteDust(darkNow)
+                                        : spriteLeaf();
 
             // 星星和流萤的亮暗要自己算：一个闪、一个呼吸。
             // 用 sin 而不是随机，随机跳变看着像灯泡接触不良
@@ -528,12 +627,18 @@
             if (this.kind === 'star') n = Math.round(n * 2.6);
             // 流萤是几只虫，多了就成了烟花
             if (this.kind === 'firefly') n = Math.round(n * 0.9);
+            // 浮尘是「空气里的灰」，稀了会让人怀疑屏幕脏了，得密一点
+            if (this.kind === 'dust') n = Math.round(n * 2.2);
+            // 涟漪相反：一圈圈水面波纹，密了像下雨
+            if (this.kind === 'ripple') n = Math.round(n * 0.4);
 
             const cap = this.kind === 'rain' ? 34
                 : this.kind === 'snow' ? 40
                     : this.kind === 'star' ? 46
                         : this.kind === 'firefly' ? 12
-                            : 16;
+                            : this.kind === 'dust' ? 44
+                                : this.kind === 'ripple' ? 7
+                                    : 16;
             n = Math.max(4, Math.min(n, cap));
             if (this.quality === 'lite') n = Math.round(n * 0.5);
             return n;
@@ -581,7 +686,7 @@
             ctx.globalAlpha = 1;
         },
 
-        /** 换天气：ink / sakura / leaf / rain / snow / star / firefly / none */
+        /** 换天气：ink / sakura / leaf / rain / snow / star / firefly / dust / ripple / none */
         setKind(kind) {
             this.kind = kind;
             if (kind === 'none' || !this.enabled) {

@@ -725,8 +725,11 @@ body.is-focusing .focus-card {
    12. 外观设置面板
    ========================================================================== */
 .scene-picker {
-    display: flex;
-    flex-wrap: wrap;
+    /* 8 个用 flex 换行还行，10 个就开始挤：每个被压到 50 出头，
+       「樱吹雪」三个字竖着堆。改成等宽网格，一行放几个由容器宽度定，
+       每个至少 74px —— 三个字刚好一行 */
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(74px, 1fr));
     gap: 8px;
     margin: 4px 0 16px;
 }
@@ -737,7 +740,7 @@ body.is-focusing .focus-card {
     align-items: center;
     justify-content: center;
     gap: 5px;
-    padding: 10px 14px;
+    padding: 10px 6px;
     border: 1px solid var(--line);
     border-radius: 10px;
     background: var(--card-2);
@@ -745,7 +748,7 @@ body.is-focusing .focus-card {
     font-size: 12px;
     color: var(--ink-2);
     transition: 0.22s;
-    min-width: 68px;
+    min-width: 0;
     /* 固定高度：选中时中文加粗会撑高一行，五个按钮就会高低不齐 */
     min-height: 64px;
 }

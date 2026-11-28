@@ -48,6 +48,11 @@
         <button class="nav-btn nav-btn-gear" onclick="switchTab('tab-settings', this)">
             <span class="nav-gear">⚙</span>设置
         </button>
+        <!-- 彻底退出。点 × 是收进托盘（正在专注时不该被误杀），
+             但「我要关掉它」不该只藏在托盘图标的右键菜单里 -->
+        <button class="nav-btn nav-btn-quit" onclick="askQuitApp()" title="关掉应用本身（点 × 只是收进托盘）">
+            <span class="nav-gear">×</span>退出应用
+        </button>
         <div class="status-bar">
             <div id="status-ai">状态：就绪</div>
             <div id="status-data">数据：本地存储</div>
@@ -767,6 +772,12 @@
                     <div class="scene-chip" data-kind="firefly" onclick="pickScene('firefly', this)">
                         <span class="glyph">萤</span>流萤
                     </div>
+                    <div class="scene-chip" data-kind="dust" onclick="pickScene('dust', this)">
+                        <span class="glyph">尘</span>浮尘
+                    </div>
+                    <div class="scene-chip" data-kind="ripple" onclick="pickScene('ripple', this)">
+                        <span class="glyph">涟</span>涟漪
+                    </div>
                     <div class="scene-chip" data-kind="none" onclick="pickScene('none', this)">
                         <span class="glyph">白</span>留白
                     </div>
@@ -843,6 +854,15 @@
                 <p class="paper-hint flat" style="margin-top:6px;">
                     所有记录都在这个文件夹里，不联网、不上传。换电脑时把整个文件夹拷过去，
                     或者用上面「数据看板」里的导出 JSON。
+                </p>
+
+                <p class="card-sub" style="margin-top:16px;">退出</p>
+                <div class="btn-group">
+                    <button class="mini-btn btn-quit-app" onclick="askQuitApp()">彻底退出应用</button>
+                </div>
+                <p class="paper-hint flat" style="margin-top:6px;">
+                    点窗口右上角的 × 只是收进托盘（计时不停，托盘图标点一下能叫回来）。
+                    要真的关掉就用这里，或者托盘菜单里的「退出」。
                 </p>
             </div>
         </div>

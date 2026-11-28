@@ -106,6 +106,8 @@ function renderAll() {
     renderPlanWarn();
     renderDailyBrief();
     renderAbortInsight();
+    // 放在最后：这一局里刚解锁的徽章在这儿说一声（启动补发的那批已被 Store 滤掉）
+    announceNewBadges();
     if (window.Charts) {
         Charts.renderAll();
         // 图和算式必须一起刷新。口径由 Charts.radarDetail() 给，
@@ -590,6 +592,78 @@ function showModal(title, body) {
     document.getElementById('global-modal').style.display = 'flex';
 }
 function closeModal() { document.getElementById('global-modal').style.display = 'none'; }
+
+// ---------------------------------------------------------------------------
+// 彻底退出
+//
+// 点 × 是「收进托盘」——正在专注的人最常做的动作是让它别挡着，不是不用了。
+// 但真要关掉时，原来的路只有「右键托盘图标 → 退出」，那个图标混在微信、QQ
+// 一堆图标里，找它本身就是一道门槛。这里给一个直路。
+//
+// 不做二次确认：这个按钮已经是一次明确的决定，再问一遍等于把「点两次」
+// 原样搬进来。只在有专注在跑的时候拦一下——那一次拦截是有代价的，
+// 不是流程洁癖。
+// ---------------------------------------------------------------------------
+function quitAppNow() {
+    if (window.host && typeof window.host.quit === 'function') {
+        window.host.quit();
+        return;
+    }
+    window.close();   // 没有主进程（浏览器里预览）时的兜底
+}
+
+/** 带着一场没结束的专注退出：先按中断入账，再走 */
+function quitWithRunningSession() {
+    if (isFocusing && focusState.sessionId) {
+        // 主动退出不是崩溃。留给下次启动的僵尸回收，会记成「异常退出」，
+        // 那一条看起来像应用坏了，其实只是人点了退出
+        const left = focusState.paused
+            ? focusState.remainMs
+            : Math.max(0, focusState.deadline - Date.now());
+        const minutes = Math.floor(Math.max(0, focusState.totalMs - left) / 60000);
+        try {
+            Store.endSession(focusState.sessionId, { minutes, aborted: true, reason: '退出应用' });
+            Store.save();
+        } catch (e) { /* 记不上也得让它退，不能卡在这儿 */ }
+    }
+    if (focusState.timer) { clearInterval(focusState.timer); focusState.timer = null; }
+    isFocusing = false;
+    quitAppNow();
+}
+
+function askQuitApp() {
+    if (!isFocusing) { quitAppNow(); return; }
+
+    const left = focusState.paused
+        ? focusState.remainMs
+        : Math.max(0, focusState.deadline - Date.now());
+    const done = Math.max(0, Math.floor((focusState.totalMs - left) / 60000));
+
+    showModal('这一场还在计时', `
+        <p>已经坐了 <b>${done}</b> 分钟。现在退出，这一场会记为中断${done > 0 ? '，时长照样记进统计' : '，不足 1 分钟不计时长'}。</p>
+        <p style="font-size:13px;color:var(--ink-3);margin-top:10px;">如果只是想让它别挡着，点右上角 × 收进托盘就好，计时不会停。</p>`);
+
+    const body = document.getElementById('modal-body');
+    if (!body) return;
+    const keep = document.createElement('button');
+    keep.className = 'mini-btn';
+    keep.textContent = '收进托盘';
+    keep.style.marginLeft = '10px';
+    keep.onclick = () => {
+        closeModal();
+        // window.close() 会走到主进程那个 close 处理器：有托盘就 preventDefault
+        // 再 hide()，没有托盘就真关。所以这一句就是「收进托盘」的正规走法
+        window.close();
+    };
+    body.appendChild(keep);
+
+    const go = document.createElement('button');
+    go.className = 'btn-red';
+    go.textContent = '结束并退出';
+    go.style.marginLeft = '10px';
+    go.onclick = () => { closeModal(); quitWithRunningSession(); };
+    body.appendChild(go);
+}
 
 /** 从看板的空状态跳到番茄钟。空状态那句「去做一次专注」点了要真的能去 */
 function goFocus() {
@@ -4149,6 +4223,47 @@ function openBadgeBook() {
     showModal(`全部成就 · ${owned} / ${cat.length}`, `
         <div class="badge-modal-body">${rows}</div>
         <p class="badge-modal-tip">进度按真实记录算，不是估算。</p>`);
+}
+
+// ---------------------------------------------------------------------------
+// 新成就的即时回执
+//
+// 以前徽章是「暗改」的：结束了那一场、卡片上多一个小方块，如果用户当场没
+// 盯着成就那一块，就永远不知道自己拿到了什么、为什么拿。徽章的价值一大半
+// 在「被看见」上，光存进 data.badges 等于没发。
+//
+// 用右下角的轻提示而不是弹窗：弹窗要人点「知道了」，等于用一次打断换一条
+// 好消息——专注刚结束的时候，最不该做的就是再拦他一次。
+// ---------------------------------------------------------------------------
+function announceNewBadges() {
+    if (!Store.takeNewBadges) return;
+    const fresh = Store.takeNewBadges();
+    if (!fresh.length) return;
+
+    let stack = document.getElementById('toast-stack');
+    if (!stack) {
+        stack = document.createElement('div');
+        stack.id = 'toast-stack';
+        stack.className = 'toast-stack';
+        document.body.appendChild(stack);
+    }
+
+    const box = document.createElement('div');
+    box.className = 'badge-toast';
+    box.innerHTML = `
+        <div class="badge-toast-head">${fresh.length > 1 ? `解锁 ${fresh.length} 枚新成就` : '解锁一枚新成就'}</div>
+        <div class="badge-toast-names">${fresh.map((b) => `<b>${escapeHTML(b.name)}</b>`).join('')}</div>
+        <div class="badge-toast-desc">${escapeHTML(fresh[0].desc)}${fresh.length > 1 ? ' 等' : ''}</div>
+        <button type="button" class="badge-toast-x" aria-label="关闭">×</button>`;
+    box.querySelector('.badge-toast-x').addEventListener('click', () => box.remove());
+    stack.appendChild(box);
+
+    // 进场靠 CSS 过渡，退场靠这个定时器。6 秒：够看完一行字，
+    // 又不至于挂在那儿挡视线
+    setTimeout(() => {
+        box.classList.add('is-out');
+        setTimeout(() => box.remove(), 320);
+    }, 6000);
 }
 
 // 补签：断签之后用一张卡把连续接回来。失败要说清楚为什么失败，

@@ -145,6 +145,9 @@
         // 于是「新加一个徽章」对老用户永远不生效——历史记录明明够了，
         // 界面上却一直是未解锁，得再专注一场才会点亮
         checkBadges();
+        // 启动补发的那一批不弹提示：一次开机连弹八条「你获得了…」，
+        // 比不弹更像假的。只有这一局里新解锁的才值得说一声
+        pendingBadges = [];
         return data;
     }
 
@@ -269,6 +272,11 @@
         if (reason) s.reason = reason;
         // 只有真正完成才计入打卡
         if (!aborted) bumpStreak();
+        // 徽章不能等下次打卡。bumpStreak 里也调了 checkBadges，但它遇到
+        // 「今天已经打过卡」会直接 return——于是同一天的第二场、第五场专注
+        // 无论破了什么纪录都不亮，要等到明天或重启才补上。
+        // 这不是延迟，是「当场该给你的东西没给」，成就的价值就在当场
+        checkBadges();
         save();
         return s;
     }
@@ -1105,6 +1113,31 @@
         const longest = done.reduce((a, s) => Math.max(a, s.minutes || 0), 0);
         const clean = done.filter((s) => s.minutes >= 45 && !(s.distractions > 0)).length;
 
+        // ---- 2026-11-30 新增四枚徽章的取数 ----
+        // 一天里最多完成了几场。用它而不是「总场次」：总量奖励的是时间投入，
+        // 单日峰值奖励的是「今天真的坐下来过」——后者更接近这个应用想让人做到的事
+        const perDay = {};
+        done.forEach((s) => { if (s.day) perDay[s.day] = (perDay[s.day] || 0) + 1; });
+        const dayBest = Object.keys(perDay).reduce((a, k) => Math.max(a, perDay[k]), 0);
+
+        // 勾掉的任务数。只看 done 状态，不看有没有开过专注——
+        // 任务是「事」，专注是「方法」，用别的方法做完的也算做完
+        const tasksDone = (data.tasks || []).filter((t) => t.status === 'done').length;
+
+        // 归座：先有过一次主动中断，之后又完成过一场。
+        // 只认主动中断（aborted 且不是崩溃回收）：进程被杀不算「放弃了」，
+        // 把它算进来，这枚徽章就成了「电脑崩过」奖。
+        //
+        // 判「之后」按 sessions 里的先后位置，不按时间戳：结束和下一场开始
+        // 可能落在同一毫秒里（结束→立刻开始是最常见的一串动作），那时
+        // startedAt > endedAt 为假，明明归座了却不算数
+        const abortIdx = data.sessions.findIndex(
+            (s) => s.aborted && !s.recovered && s.endedAt);
+        const comeback = abortIdx >= 0
+            ? data.sessions.slice(abortIdx + 1)
+                .filter((s) => !s.aborted && s.minutes > 0).length
+            : 0;
+
         return [
             { id: 'first', name: '初入门径', desc: '完成第一次专注', have: done.length, want: 1 },
             { id: 'ten', name: '十次入定', desc: '累计完成 10 次专注', have: done.length, want: 10 },
@@ -1120,15 +1153,39 @@
             // （旧数据里存的是 early，catalog 里找不到就不显示）
             { id: 'early', name: '晨钟', desc: '早上 5–8 点开始过一场', have: done.filter((s) => hourOf(s) >= 5 && hourOf(s) < 8).length, want: 1 },
             { id: 'night', name: '夜读', desc: '晚上 10 点后开始过一场', have: done.filter((s) => hourOf(s) >= 22).length, want: 1 },
+
+            // ---- 2026-11-30 新增。挑的都是「另一种进步」，不是把现有门槛再调高一遍 ----
+            { id: 'task10', name: '事了十件', desc: '勾掉 10 件任务', have: tasksDone, want: 10, unit: '件' },
+            { id: 'daybest4', name: '一日四番', desc: '一天里完成 4 场专注', have: dayBest, want: 4, unit: '场' },
+            { id: 'clean10', name: '十场不扰', desc: '45 分钟以上、零分心累计 10 场', have: clean, want: 10, unit: '场' },
+            { id: 'comeback', name: '归座', desc: '中断过一次之后，又坐下来完成了一场', have: comeback, want: 1 },
         ];
     }
+
+    // 本次运行中刚解锁、还没告诉用户的徽章。为什么不用 data.badges 直接比——
+    // 启动时会补发一次（老用户新增徽章时），那批不能弹提示：一开机弹八条
+    // 「你获得了…」，看起来像个假庆祝动画。只有运行时解锁的才值得说一声
+    let pendingBadges = [];
 
     function checkBadges() {
         // 只数"真正完成"的场次。原来数的是 sessions.length，里面混着被强杀的
         // 僵尸记录（0 分钟、aborted），开过一次就算一次，徽章就成了白送
+        const fresh = [];
         badgeCatalog().forEach((b) => {
-            if (b.have >= b.want && !data.badges.includes(b.id)) data.badges.push(b.id);
+            if (b.have >= b.want && !data.badges.includes(b.id)) {
+                data.badges.push(b.id);
+                fresh.push(b);
+            }
         });
+        if (fresh.length) pendingBadges = pendingBadges.concat(fresh);
+        return fresh;
+    }
+
+    /** 取走「刚解锁」的徽章。取过就没了，所以界面可以放心在每次刷新时调用 */
+    function takeNewBadges() {
+        const out = pendingBadges;
+        pendingBadges = [];
+        return out;
     }
 
     // 等级：按累计真实分钟数分档
@@ -1289,6 +1346,12 @@
                 s.recovered = true;
             }
         });
+        // 导进来的记录可能一次跨过好几个门槛（累计时长、连续天数）。
+        // 不在这里补一次，徽章要等到下一次专注才亮，中间那段时间
+        // 界面上明明写着「累计 12 小时」却没给「十时之功」
+        checkBadges();
+        // 但补发的不弹提示：一次导入弹出八条「你获得了」很像假庆祝
+        pendingBadges = [];
         save();
 
         return {
@@ -1308,6 +1371,7 @@
         topPlaces, peakHours, subjectBreakdown, fragmentStats, weekReport, weekLine,
         focusHourStats, bestFocusHours, distractionBreakdown,
         bumpStreak, useStreakCard, streakCardState, dayDiff, level, badgeCatalog,
+        takeNewBadges,
         planIds, planTasks, addToPlan, removeFromPlan, togglePlan,
         setSessionReason,
         ttSlots, ttCourses, currentWeekNo, weekInRange, courseAt, todayCourses,

@@ -1076,6 +1076,17 @@ ipcMain.handle('host:open-data-dir', async () => {
     }
 });
 
+// 页面里的「彻底退出」。
+//
+// 不留后手：走的就是托盘菜单「退出」那条路（quitApp → isQuitting=true → app.quit），
+// 所以 before-quit 里那套收尾（注销快捷键、关端口、冲盘）全都照跑。
+// 唯一不做的是再问一次「确定吗」——这个按钮本身已经是一次明确的决定，
+// 再弹一个确认框就等于把「点两次」原样搬了进来。
+ipcMain.handle('host:quit', () => {
+    quitApp();
+    return { ok: true };
+});
+
 // 任务栏闪烁。
 //
 // 为什么必须走主进程：页面里没有任何 API 能让任务栏按钮闪。而这条通道是
