@@ -35,6 +35,18 @@ Electron + 原生 JavaScript，无前端框架。约 1.6 万行，36 个自动�
 
 ---
 
+## 界面
+
+<p align="center">
+  <img src="docs/screenshots/01-focus.png" width="48%" alt="专注计时">
+  <img src="docs/screenshots/02-dashboard.png" width="48%" alt="数据看板">
+  <br>
+  <img src="docs/screenshots/03-schedule.png" width="48%" alt="课程表">
+  <img src="docs/screenshots/04-annual.png" width="48%" alt="修习白皮书">
+</p>
+
+---
+
 ## 下载安装
 
 到 [Releases](../../releases) 下载 `珞珈专注-<版本>-安装包.exe`，双击安装。
