@@ -1082,8 +1082,12 @@ ipcMain.handle('host:open-data-dir', async () => {
 // 所以 before-quit 里那套收尾（注销快捷键、关端口、冲盘）全都照跑。
 // 唯一不做的是再问一次「确定吗」——这个按钮本身已经是一次明确的决定，
 // 再弹一个确认框就等于把「点两次」原样搬了进来。
+//
+// 先返回再退：app.quit() 会同步走到关窗口，渲染进程当场销毁，这条 IPC 的
+// 回执就没处送了，控制台会留一句 "Reply was never sent"。推到下一个 tick，
+// 让回执先落地，退出照旧
 ipcMain.handle('host:quit', () => {
-    quitApp();
+    setTimeout(() => { try { quitApp(); } catch (e) { console.error('[quit] 退出失败', e); } }, 0);
     return { ok: true };
 });
 
