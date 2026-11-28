@@ -955,6 +955,30 @@
         save();
     }
 
+    /**
+     * 改一门课的字段。只给要改的键，没给的保持原样。
+     *
+     * 存在的理由：跨度是抓取脚本从教务页面上读的，读错时（三节的课写成两节）
+     * 用户只能整张课表重新导一遍，而重导多半还是错的。给一个当场改节次的入口，
+     * 比修脚本更快，也不会因为改版再犯一次。
+     */
+    function updateCourse(id, patch) {
+        if (!data.timetable) return null;
+        const c = data.timetable.courses.find((x) => x.id === id);
+        if (!c) return null;
+        const p = patch || {};
+        if (p.name != null) c.name = String(p.name).slice(0, 40) || c.name;
+        if (p.weekday != null) c.weekday = Math.min(7, Math.max(1, Number(p.weekday) || c.weekday));
+        if (p.from != null) c.from = Math.min(20, Math.max(1, Number(p.from) || c.from));
+        if (p.to != null) c.to = Math.min(20, Math.max(1, Number(p.to) || c.to));
+        if (p.place != null) c.place = String(p.place).slice(0, 40);
+        if (p.teacher != null) c.teacher = String(p.teacher).slice(0, 20);
+        if (p.weeks != null) c.weeks = String(p.weeks).slice(0, 40);
+        if (c.to < c.from) c.to = c.from;
+        save();
+        return c;
+    }
+
     /** 导入整张课表：覆盖而不是追加，否则同一份文件导两次就全重了 */
     function replaceCourses(list) {
         if (!data.timetable) data.timetable = { slots: [], courses: [] };
@@ -1287,7 +1311,7 @@
         planIds, planTasks, addToPlan, removeFromPlan, togglePlan,
         setSessionReason,
         ttSlots, ttCourses, currentWeekNo, weekInRange, courseAt, todayCourses,
-        addCourse, removeCourse, replaceCourses, setTermStart,
+        addCourse, removeCourse, updateCourse, replaceCourses, setTermStart,
         exportCSV, exportJSON, clearAll, clearRecords,
         importJSON, recoverZombies,
         get data() { return data; },

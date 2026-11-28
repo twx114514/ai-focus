@@ -2214,6 +2214,34 @@ function ttBackToNow() {
     renderTimetable();
 }
 
+// ---- 改一门课的节次 -----------------------------------------------------
+//
+// 跨度是抓取脚本从教务页面上读「这张卡写了几节」得来的。页面写法和块高
+// 一变，读错就会把三节的课落成两节。重导一遍往往还是错的，所以留这个
+// 入口：在「全部课程」里点一下，改成对的，几十秒的事。
+let ttEditId = null;
+
+function editCourseTime(id) {
+    ttEditId = id;
+    renderTimetable();
+    const box = document.getElementById('tt-edit-from');
+    if (box) { box.focus(); box.select(); }
+}
+
+function cancelTtEdit() {
+    ttEditId = null;
+    renderTimetable();
+}
+
+function saveTtEdit(id) {
+    const f = Number((document.getElementById('tt-edit-from') || {}).value);
+    const t = Number((document.getElementById('tt-edit-to') || {}).value);
+    if (!(f >= 1)) { cancelTtEdit(); return; }
+    Store.updateCourse(id, { from: f, to: t >= f ? t : f });
+    ttEditId = null;
+    renderTimetable();
+}
+
 function renderTimetable() {
     const grid = document.getElementById('tt-grid');
     const listBox = document.getElementById('tt-list');
@@ -2373,10 +2401,28 @@ function renderTimetable() {
         // 否则用户看见列表里有、格子里没有，会当成导入漏了
         listBox.innerHTML = sorted.map((c) => {
             const on = Store.weekInRange(c.weeks, wk);
+
+            // 正在改这一门：把「第几节」换成两个数字框，改完点保存。
+            // 不弹窗是因为弹窗底部那个「我知道了」会让人以为已经保存了。
+            if (c.id === ttEditId) {
+                return `
+            <div class="log-row">
+                <span>${WEEKDAY_NAMES[Number(c.weekday) - 1] || '?'} 第
+                    <input type="number" id="tt-edit-from" min="1" max="13" value="${c.from}"
+                           style="width:48px;padding:2px 4px;">
+                    <input type="number" id="tt-edit-to" min="1" max="13" value="${c.to}"
+                           style="width:48px;padding:2px 4px;"> 节</span>
+                <span>${escapeHTML(c.name)}</span>
+                <button type="button" class="mini-btn" onclick="saveTtEdit('${c.id}')">保存</button>
+                <button type="button" class="mini-btn" onclick="cancelTtEdit()">取消</button>
+            </div>`;
+            }
+
             return `
             <div class="log-row">
                 <span>${WEEKDAY_NAMES[Number(c.weekday) - 1] || '?'} 第${c.from}-${c.to}节</span>
                 <span>${escapeHTML(c.name)}${c.place ? ' · ' + escapeHTML(c.place) : ''}${c.weeks ? ' · ' + escapeHTML(c.weeks) + '周' : ''}${on ? '' : ' <em class="tt-off">这周不上</em>'}</span>
+                <button type="button" class="mini-btn" onclick="editCourseTime('${c.id}')">改</button>
                 <button type="button" class="mini-btn" onclick="deleteCourse('${c.id}')">删除</button>
             </div>`;
         }).join('');
@@ -2630,30 +2676,64 @@ function buildTtFetchScript() {
   //   行高 = 中位数(卡片高度 / 卡片上写的节数)
   //   某张卡的行号 = 组内最上面那张卡的行号 + round(纵向距离 / 行高)
   // 行号对上记录的起始节，跨度就定了。不要表头，也不要行标。
+  // 「这节课上几节」只写在卡片文字里，所以卡片文字必须读得到。
+  //
+  // 原来把格式写死成「3-17周，2节」这一种，于是断周（「3-4,6-17周，3节」）
+  // 和单双周（「3-17周(单)，2节」）都对不上，一张卡也认不出来。
+  // 认不出卡片时脚本不报错、跨度全部退回 2 节——三节的课就这样静默变成两节。
+  //
+  // 现在只认一件事：这一层里出现了一次「N节」（N 在 1..6 之间），
+  // 周次怎么写都不影响。排除紧跟在「-」或数字后面的，是为了不吃掉卡片里
+  // 可能出现的「第1-2节」这种时间标注。
+  const SPAN_RE = /(?<![-\\d])(\\d{1,2})\\s*节/g;
+  const spanOf = (t) => {
+    const s = String(t);
+    SPAN_RE.lastIndex = 0;
+    let m;
+    while ((m = SPAN_RE.exec(s)) !== null) {
+      const n = +m[1];
+      if (n >= 1 && n <= 6) return { n: n, at: m.index, len: m[0].length };
+    }
+    return null;
+  };
+  const spanCount = (t) => {
+    const s = String(t);
+    SPAN_RE.lastIndex = 0;
+    let k = 0, m;
+    while ((m = SPAN_RE.exec(s)) !== null) {
+      const n = +m[1];
+      if (n >= 1 && n <= 6) k++;
+    }
+    return k;
+  };
+
   const cards = [];
   docs.forEach(doc => doc.querySelectorAll("h3[title]").forEach(h => {
-    // 向上找「只含这一门课」的那层。
-    // 原来取「第一个含『N-M周，K节』的祖先」，若课块没有独立包裹元素，
-    // 第一个命中的祖先可能是整行甚至整张表，textContent 里第一个
-    // 「N-M周，K节」属于隔壁那门课 —— 跨度就张冠李戴。
-    // 现在要求这一层里该模式只出现一次；出现两次以上说明越界，不吃这张卡。
+    // 向上找「只含这一门课」的那层：这一层里只能有一个「N节」。
+    // 出现两个说明已经吃到隔壁课甚至整行了——那张卡宁可不吃，
+    // 也不能把别人的节数安在它头上。
     let box = null, p = h.parentElement;
     for (let i = 0; i < 8 && p; i++, p = p.parentElement) {
       const t = p.textContent || "";
-      const n = (t.match(/\\d+-\\d+周，\\d+节/g) || []).length;
+      if (!/周/.test(t)) continue;
+      const n = spanCount(t);
       if (n === 1) { box = p; break; }
       if (n > 1) break;
     }
     if (!box) return;
-    const txt = box.textContent.replace(/\s+/g, " ");
-    const m = txt.match(/(\\d+)-(\\d+)周，(\\d+)节(?:\\s*，\\s*(\\S+))?/);
-    if (!m) return;
+    const txt = box.textContent.replace(/\\s+/g, " ");
+    const sp = spanOf(txt);
+    if (!sp) return;
+    // 「N节」后面那段、第一个逗号前是教室；没写就是空
+    const tail = txt.slice(sp.at + sp.len).replace(/^[，,、\\s]+/, "");
+    const addr = (tail.split(/[，,]/)[0] || "").trim();
+    const wk = txt.match(/(\\d{1,2})-(\\d{1,2})\\s*周/);
     const br = box.getBoundingClientRect();
     if (br.height <= 0 || br.width <= 0) return;
     cards.push({
       name: (h.getAttribute("title") || "").trim(),
-      addr: (m[4] || "").trim(),
-      span: +m[3], w1: +m[1], w2: +m[2],
+      addr: addr,
+      span: sp.n, w1: wk ? +wk[1] : 0, w2: wk ? +wk[2] : 0,
       top: br.top, h: br.height, w: br.width, cx: br.left + br.width / 2
     });
   }));
@@ -2684,11 +2764,17 @@ function buildTtFetchScript() {
   }
 
   // 这门课在页面上只有一种跨度时直接用它，不必等记录（记录还没拉）。
+  // 同时记下每门课在页面上有几张卡：卡数少于这门课的时段数时，
+  // 说明这一周的课表没把它的时段全画出来，那时「唯一跨度」不可信。
   const spanAny = {};
+  const cardCount = {};
   (() => {
     const by = {};
     cards.forEach(c => (by[c.name] = by[c.name] || []).push(c.span));
-    Object.keys(by).forEach(n => { if (by[n].every(v => v === by[n][0])) spanAny[n] = by[n][0]; });
+    Object.keys(by).forEach(n => {
+      cardCount[n] = by[n].length;
+      if (by[n].every(v => v === by[n][0])) spanAny[n] = by[n][0];
+    });
   })();
 
   const dayName = n => "周" + "一二三四五六日".charAt(n - 1);
@@ -2885,21 +2971,43 @@ function buildTtFetchScript() {
       const cs = byName[name].slice().sort((a, b) => a.top - b.top);
       const uq = [];
       cs.forEach(c => { if (uq.indexOf(c.span) < 0) uq.push(c.span); });
-      if (uq.length === 1 || !rowH) return;   // 只有一种跨度，不用分
+      if (uq.length === 1) return;             // 全课只有一个跨度，走 spanAny
       const slots = [];
       Object.values(seen).forEach(o => { if (o.name === name && slots.indexOf(o.slot) < 0) slots.push(o.slot); });
       slots.sort((a, b) => a - b);
       if (!slots.length) return;
-      const top0 = cs[0].top, s0 = slots[0];
-      cs.forEach(c => {
-        const hat = s0 + Math.round((c.top - top0) / rowH);
-        let best = slots[0], bd = Infinity;
-        slots.forEach(sl => { const d = Math.abs(sl - hat); if (d < bd) { bd = d; best = sl; } });
-        spanMap[name + "|" + best] = c.span;
-        spanDiag.push(name + " 第" + best + "节起 → " + c.span + "节");
-      });
+
+      // 先按几何：行高 × 纵向距离 → 第几行。
+      // 行高量不出来（卡片少于 3 张、或高宽为 0）时不能就此放弃——
+      // 「哪张卡在上」和「哪个起始节在前」本来就是同一个顺序，
+      // 卡片数与起始节数相等时直接按顺序一一对上，不依赖任何像素。
+      // 上一版在这里 return，于是量不出行高就全部退回 2 节。
+      if (rowH > 0) {
+        const top0 = cs[0].top, s0 = slots[0];
+        cs.forEach(c => {
+          const hat = s0 + Math.round((c.top - top0) / rowH);
+          let best = slots[0], bd = Infinity;
+          slots.forEach(sl => { const d = Math.abs(sl - hat); if (d < bd) { bd = d; best = sl; } });
+          spanMap[name + "|" + best] = c.span;
+          spanDiag.push(name + " 第" + best + "节起 → " + c.span + "节");
+        });
+      } else if (cs.length === slots.length) {
+        cs.forEach((c, i) => {
+          spanMap[name + "|" + slots[i]] = c.span;
+          spanDiag.push(name + " 第" + slots[i] + "节起 → " + c.span + "节（按上下顺序，没量到行高）");
+        });
+      }
     });
   })();
+
+  // 每门课在记录里有几个不同的起始节。只有一个时，页面那张卡的跨度
+  // 才能代表这门课的全部时段；有两个以上就必须逐个对，不能一刀切。
+  const slotCount = {};
+  Object.values(seen).forEach(o => {
+    slotCount[o.name] = slotCount[o.name] || [];
+    if (slotCount[o.name].indexOf(o.slot) < 0) slotCount[o.name].push(o.slot);
+  });
+  Object.keys(slotCount).forEach(k => { slotCount[k] = slotCount[k].length; });
 
   const lines = [];
   const noSpan = [];
@@ -2909,8 +3017,14 @@ function buildTtFetchScript() {
   Object.values(seen).forEach(o => {
     segsOf(o.weeks).forEach(w => {
       // 先查「课名 + 起始节」（同名课画在不同行时用得上），再退到「唯一跨度」。
-      // 都给不出就按 2 节算，但要记下来明说——绝不假装知道。
-      let span = spanMap[o.name + "|" + o.slot] || spanAny[o.name] || 0;
+      //
+      // 「唯一跨度」有前提：页面上这门课的卡片数不少于它的时段数。
+      // 若它一周上两次（周一 2 节、周三 3 节），而这一周的课表只画出了
+      // 一张卡，那张卡的节数只能代表它自己——套给另一节正是
+      // 「三节变两节」的另一个来源。这种情况不给唯一值，
+      // 落到底下的 2 节并点名，让人一眼看见。
+      let span = spanMap[o.name + "|" + o.slot] || 0;
+      if (!span && spanAny[o.name] && (cardCount[o.name] || 0) >= slotCount[o.name]) span = spanAny[o.name];
       if (!span) { span = 2; if (noSpan.indexOf(o.name) < 0) noSpan.push(o.name); }
       if (span >= 3) spanNote.push(dayName(o.wd) + " 第" + o.slot + "-" + (o.slot + span - 1) + "节 " + o.name);
       lines.push(csvLine([o.name, o.wd, o.slot, o.slot + span - 1, o.addr, o.teacher, w]));

@@ -184,6 +184,46 @@ app.whenReady().then(async () => {
     ok('课名允许折两行（line-clamp=2）', String(block.clamp) === '2', String(block.clamp));
     ok('课名不再强制不换行', block.nowrap !== 'nowrap', String(block.nowrap));
 
+    // ---- 9. 节次导错了要能当场改 ----
+    // 跨度是抓取脚本从教务页面读的，读错时（三节的课落成两节）用户只能
+    // 整张重导一遍，而重导往往还是错的。所以「全部课程」里必须有改的入口。
+    const fix = await js(`(function(){
+        Store.replaceCourses([{
+            name: '高等数学B1', weekday: 3, from: 3, to: 4,
+            place: '2区5-113', teacher: '贺振亚', weeks: '3-17',
+        }]);
+        renderTimetable();
+        const id = Store.ttCourses()[0].id;
+
+        // 列表里要有「改」按钮，并且点了能出数字框
+        const btns = [].slice.call(document.querySelectorAll('#tt-list .mini-btn'))
+            .map((b) => b.textContent.trim());
+        window.editCourseTime(id);
+        const fromBox = document.getElementById('tt-edit-from');
+        const toBox = document.getElementById('tt-edit-to');
+        if (!fromBox || !toBox) return { btns: btns, input: false };
+
+        fromBox.value = '3';
+        toBox.value = '5';
+        window.saveTtEdit(id);
+
+        const c = Store.ttCourses()[0];
+        const cell = document.querySelector('.tt-course');
+        return {
+            btns: btns,
+            input: true,
+            stored: c.from + '-' + c.to,
+            stillEditing: !!document.getElementById('tt-edit-from'),
+            grid: cell ? (cell.style.gridRow || '') : 'none',
+        };
+    })()`);
+    ok('课程列表里有「改」按钮', (fix.btns || []).indexOf('改') >= 0, JSON.stringify(fix.btns));
+    ok('点「改」出两个节次输入框', fix.input === true);
+    ok('改完存进数据：3-5 节', fix.stored === '3-5', fix.stored);
+    ok('保存后退出编辑态', fix.stillEditing === false);
+    // 第 1 行是表头，所以第 3 节从第 4 行起；跨到第 5 节末尾 = 第 7 行前
+    ok('课表格子跟着跨三行（第 4 行到第 7 行前）', /^4\s*\/\s*7$/.test(String(fix.grid).trim()), fix.grid);
+
     const pass = results.filter((r) => r.pass).length;
     console.log('');
     results.forEach((r) => {

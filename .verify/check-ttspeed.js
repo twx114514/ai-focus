@@ -271,6 +271,42 @@ app.whenReady().then(async () => {
         !(noHead.logs || []).some((l) => l.indexOf('算不出') >= 0),
         JSON.stringify(noHead.logs));
 
+    // ---- 周次写法换成断周 / 单双周，结果必须一模一样 ----
+    //
+    // 页面上的周次不一定是「3-17周」这种整段。断周（「3-4,6-17周」）和
+    // 单双周（「6-13周(单)」）都见过。原来的正则只认整段一种写法，
+    // 认不出就整张卡都不要——卡没了，跨度退回 2 节，三节的课静默变两节。
+    // 这里把两门课的周次文字改成那两种写法，其余不动，CSV 必须逐字相同。
+    await js(`(function(){
+        document.querySelectorAll('div').forEach(function (d) {
+            if (d.childElementCount !== 1) return;
+            const h3 = d.firstElementChild;
+            if (!h3 || h3.tagName !== 'H3') return;
+            const t = d.textContent || '';
+            // 只改文字节点，不能整体重写 textContent——那会把卡片里的 h3
+            // 一起删掉，脚本就再也找不到这张卡（测的就不是周次写法了）
+            let tn = null;
+            for (let i = 0; i < d.childNodes.length; i++) {
+                if (d.childNodes[i].nodeType === 3) { tn = d.childNodes[i]; break; }
+            }
+            if (!tn) return;
+            if (t.indexOf('高等数学B1') === 0 && t.indexOf('2节') >= 0) {
+                tn.nodeValue = '高等数学B1 3-4,6-17周，2节，2区5-113';
+            } else if (t.indexOf('身边的材料学') === 0) {
+                tn.nodeValue = '身边的材料学 6-13周(单)，3节，2区5-409';
+            }
+        });
+        window.__copied = '';
+        return 1;
+    })()`);
+    if (typeof scriptText === 'string') {
+        await win.webContents.executeJavaScript(scriptText).catch(() => {});
+    }
+    const oddWeeks = await js('window.__copied || ""');
+    ok('周次写成断周 / 单双周，跨度照样读得出来（整张 CSV 与基准一致）',
+        (oddWeeks || '') === (snap.csv || ''),
+        JSON.stringify((oddWeeks || '').split('\n')));
+
     const pass = results.filter((r) => r.pass).length;
     console.log('');
     results.forEach((r) => {

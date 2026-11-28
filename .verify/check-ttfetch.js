@@ -93,7 +93,9 @@ app.whenReady().then(async () => {
     ok('带上了武大接口路径', scriptText.indexOf('/whdxSchedule/getScheduleData') >= 0);
     ok('SLOT 表含第 1 节 08:00', scriptText.indexOf('"08:00":1') >= 0);
     ok('SLOT 表含第 13 节 20:10', scriptText.indexOf('"20:10":13') >= 0);
-    ok('正则没被模板字符串吃掉（仍是 \d）', scriptText.indexOf('(\\d+)-(\\d+)周，(\\d+)节') >= 0);
+    ok('正则没被模板字符串吃掉（仍是 \d）',
+        scriptText.indexOf('(?<![-\\d])(\\d{1,2})\\s*节') >= 0,
+        '拿生成后的脚本文本查，不是查源码');
     // 输出给 Excel 的 CSV 必须是 CRLF（第 17 轮的教训：裸 LF 会被读成一行）。
     // 这条盯的是「模板字符串把换行吃掉」——脚本里必须留着转义写法，不能变成字面反斜杠
     ok('join 的是真 CRLF（脚本里是转义写法，不是字面反斜杠）',
@@ -115,12 +117,12 @@ app.whenReady().then(async () => {
     // 前三版依次栽在表头、行标、周次区间上，都是在读页面上的「文字」。
     // 文字会变（同一页有 12 处「周X」、行标不是纯文本、两门高数四项全同），
     // 几何不会变：卡片高度 = 节数 × 行高，课表行横竖对齐。
-    ok('跨度直接取卡片上的「N节」', scriptText.indexOf('span: +m[3]') >= 0);
+    ok('跨度直接取卡片上的「N节」', scriptText.indexOf('span: sp.n') >= 0);
     // 课块没有独立包裹元素时，向上找的第一个含「N-M周，K节」的祖先可能是
     // 整行甚至整张表，textContent 里第一个匹配属于隔壁那门课——跨度张冠李戴。
     // 要求那一层里该模式只出现一次，出现两次以上就不吃这张卡
     ok('只吃「只含这一门课」的那层，不吃到隔壁课',
-        scriptText.indexOf('const n = (t.match(') >= 0 && scriptText.indexOf('if (n > 1) break;') >= 0);
+        scriptText.indexOf('spanCount(t)') >= 0 && scriptText.indexOf('if (n > 1) break;') >= 0);
     ok('行高 = 中位数(块高 / 节数)', scriptText.indexOf('rat = cards.map(c => c.h / c.span)') >= 0);
     ok('比值散得厉害就不敢反推节数', scriptText.indexOf('rowHsg <= 0.6') >= 0);
     ok('块高与写的节数不符时按块高改正', scriptText.indexOf('Math.round(c.h / rowH)') >= 0);

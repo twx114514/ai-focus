@@ -1,6 +1,6 @@
 {
   "name": "ai-focus",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "AI 专注助手 · 桌面版",
   "author": "珞珈专注",
   "main": "main.js",
@@ -62,7 +62,7 @@
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false,
       "differentialPackage": false,
-      "artifactName": "珞珈专注-${version}-安装包.${ext}"
+      "artifactName": "AI-Focus-${version}-Setup.${ext}"
     },
     "extraFiles": [
       {
