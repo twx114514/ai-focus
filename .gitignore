@@ -26,3 +26,6 @@ npm-debug.log*
 
 # 离线打包的暂存目录（pack-offline.js 每次新建一个）
 .stage-app-*/
+
+# 社交预览图的设计稿源文件。成品 docs/social-preview.png 入库，这个 HTML 只是排版用的草稿
+docs/screenshots/_preview.html
