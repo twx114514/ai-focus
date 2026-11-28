@@ -1471,20 +1471,74 @@ function addTaskFromInput() {
     });
     if (input) input.value = '';
     selectedTaskId = null;
+    // 他正在往树里加东西，这时候把树收着没道理——加完看不见，
+    // 会以为没加上，然后再加一遍
+    taskTreeExpanded = true;
     renderTaskTree();
 
-    // 和历史任务撞车时给一句提示。它只写进结果框，不弹窗——
-    // 用户正在连续录任务，弹窗会打断节奏
+    // 两条提示都写进结果框，不弹窗——用户正在连续录任务，弹窗会打断节奏。
+    // 撞车提示在前几版就有；粒度提示是后加的：写下来的任务越模糊，
+    // 越没有起手动作，越会一直躺在列表里。
+    const hints = [];
+    const vague = vagueTaskHint(title);
+    if (vague) hints.push(`<div class="task-hint">${vague}</div>`);
+
     const sim = similarTask(title);
     if (sim && sim.task.id !== t.id) {
-        const box = document.getElementById('ai-result-box');
-        if (box) {
-            box.innerHTML = `上次做过类似的：<b>${escapeHTML(sim.task.title)}</b>（预估 ${sim.task.estMin}′）
-                <button class="mini-btn" style="margin-left:8px;"
-                    onclick="applySimilarEstimate('${t.id}','${sim.task.id}')">沿用它的预估</button>`;
-        }
+        hints.push(`<div>上次做过类似的：<b>${escapeHTML(sim.task.title)}</b>（预估 ${sim.task.estMin}′）
+            <button class="mini-btn" style="margin-left:8px;"
+                onclick="applySimilarEstimate('${t.id}','${sim.task.id}')">沿用它的预估</button></div>`);
     }
+    const box = document.getElementById('ai-result-box');
+    if (hints.length && box) box.innerHTML = hints.join('');
     return t;
+}
+
+// ---------------------------------------------------------------------------
+// 任务树：件数 / 合计工时 / 收起
+//
+// 板子上的问题不是「任务太多没法找」，是「写任务很爽，做任务很慢」。
+// 入口是一次回车，出口是 25 分钟专注，两边摩擦力差了几个数量级，
+// 于是量全灌进来看不见底。这一层不解决动力，只解决两件事：
+//   1. 把抽象的「多」变成具体的「今天做不完」——9 条没感觉，4 小时 20 分有感觉；
+//   2. 挑了今日三件事之后把其余收起来——屏幕上的待办数 ≈ 今天能做的数。
+// 一条都不删，数据全在，只是不同时出现在眼前。
+// ---------------------------------------------------------------------------
+
+// 摊开还是收起。不写盘：这是视图状态，重开应用回到「挑了就看今天」的姿态正合适
+let taskTreeExpanded = false;
+
+function toggleTaskTree() {
+    taskTreeExpanded = !taskTreeExpanded;
+    renderTaskTree();
+}
+
+/** 分钟数给人看：75 → 1 小时 15 分 */
+function fmtMinutes(m) {
+    const n = Math.max(0, Math.round(Number(m) || 0));
+    if (n < 60) return n + ' 分';
+    const h = Math.floor(n / 60);
+    const r = n % 60;
+    return h + ' 小时' + (r ? ' ' + r + ' 分' : '');
+}
+
+/**
+ * 未完成的件数与总工时。
+ *
+ * 工时不把父子相加：拆解出来的父任务 estMin = 子任务数 × 25（见 commitBreakdown），
+ * 父子都算会把同一段时间算两遍，「合计」立刻虚高一倍——而它存在的唯一理由
+ * 就是让人信这个数，虚高一次就没人再看了。
+ */
+function taskStats() {
+    const all = Store.data.tasks;
+    const open = all.filter((t) => t.status !== 'done');
+    const hasChild = new Set(all.filter((t) => t.parentId).map((t) => t.parentId));
+    const minutes = open.filter((t) => !hasChild.has(t.id))
+        .reduce((s, t) => s + (Number(t.estMin) || 25), 0);
+    const today = Store.todayKey();
+    const doneToday = all.filter((t) => t.status === 'done'
+        && t.doneAt && Store.dayKey(t.doneAt) === today).length;
+    return { open: open.length, minutes, doneToday, planned: Store.planIds().length };
 }
 
 function renderTaskTree() {
@@ -1493,6 +1547,24 @@ function renderTaskTree() {
 
     const tree = Store.taskTree();
     const planIds = Store.planIds();
+    const st = taskStats();
+
+    const sumEl = document.getElementById('task-summary');
+    if (sumEl) {
+        if (!st.open) {
+            // 全清空时只说一句「今天做了几件」。写「未完成 0 件」是废话
+            sumEl.innerHTML = st.doneToday ? `<span>今天完成 ${st.doneToday} 件。</span>` : '';
+        } else {
+            const folded = st.planned > 0 && !taskTreeExpanded;
+            sumEl.innerHTML = `<span>未完成 <b>${st.open}</b> 件 · 合计 <b>${fmtMinutes(st.minutes)}</b>`
+                + (st.doneToday ? `<em>今天完成 ${st.doneToday} 件</em>` : '')
+                + `</span>`
+                + (st.planned > 0
+                    ? `<button type="button" class="mini-btn" onclick="toggleTaskTree()">${folded ? '展开全部' : '收起来'}</button>`
+                    : '');
+        }
+    }
+
     if (tree.length === 0) {
         box.innerHTML = '<p class="empty-tip">还没有任务。上面输入目标，点「加入任务树」或「一键拆解」。</p>';
         return;
@@ -1518,7 +1590,44 @@ function renderTaskTree() {
         </div>${n.children.length ? walk(n.children) : ''}`;
     }).join('');
 
+    // 收起态只画今天挑的那几件——留着它们是因为打勾、开专注都在这里，
+    // 全藏起来等于「今天做完了也没法标记」。其余收进一句话。
+    if (st.planned > 0 && !taskTreeExpanded) {
+        const flat = [];
+        const flatten = (nodes) => nodes.forEach((n) => { flat.push(n); flatten(n.children); });
+        flatten(tree);
+        const mine = planIds
+            .map((id) => flat.find((n) => n.id === id))
+            .filter(Boolean)
+            .map((n) => ({ ...n, depth: 0, children: [] }));
+        const rest = Math.max(0, st.open - mine.filter((n) => n.status !== 'done').length);
+        box.innerHTML = walk(mine)
+            + (rest
+                ? `<p class="task-folded-tip">其余 ${rest} 件已收起。今天先把上面这几件做完，剩下的明天再说。</p>`
+                : '');
+        return;
+    }
+
     box.innerHTML = walk(tree);
+}
+
+// ---------------------------------------------------------------------------
+// 写任务时的粒度提示
+//
+// 「复习」「整理」「看看」「准备」不是任务，是一个方向：没有起手动作，
+// 所以永远不开始，然后在列表里躺一个月。这是「懒于完成」里最容易被
+// 误判成性格问题的那一半，其实是任务写错了。
+//
+// 只提示、不拦。拦会让人烦，烦一次这个功能就永远不会被看见了。
+// ---------------------------------------------------------------------------
+const VAGUE_START = /^(复习|预习|学习|整理|准备|研究|了解|看看|看一下|看下|读一下|读读|写一下|过一遍|搞一下|弄一下|处理一下|弄一弄|背背|背一下)/;
+
+function vagueTaskHint(title) {
+    const t = String(title || '').trim();
+    const m = VAGUE_START.exec(t);
+    if (!m) return '';
+    return `「${escapeHTML(m[1])}」不是一件能开始的事。换成 25 分钟内做得完的动作，`
+        + `比如「做第三章 1-5 题」。`;
 }
 
 // ---------------------------------------------------------------------------
@@ -1697,6 +1806,8 @@ function commitBreakdown() {
 
     const parent = Store.addTask({ title: p.title, subject: p.subject, estMin: p.steps.length * 25 });
     p.steps.forEach((l) => Store.addTask({ title: l, parentId: parent.id, subject: p.subject, estMin: 25 }));
+    // 一次进来 1 父 + N 子，收着看不到等于白加
+    taskTreeExpanded = true;
     renderTaskTree();
 
     const n = p.steps.length;

@@ -621,10 +621,64 @@ button {
 /* ==========================================================================
    任务树
    ========================================================================== */
+
+/* 顶部那行数：未完成件数 + 合计工时 + 今天完成数。
+   它存在的理由是把「多」换算成「今天做不完」——9 条没感觉，
+   4 小时 20 分有感觉。数字要能一眼扫到，所以不用灰色小字堆着。 */
+.task-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 0;
+    padding: 0 2px 8px;
+    font-size: 13px;
+    color: var(--ink-2);
+}
+
+.task-summary:empty {
+    display: none;
+}
+
+/* 数字比文字重一档。这行字唯一的功能是让「多」变得具体，
+   数字跟着一起变灰就白写了 */
+.task-summary b {
+    color: var(--ink-1);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.task-summary em {
+    margin-left: 10px;
+    font-style: normal;
+    color: var(--accent);
+}
+
+.task-summary .mini-btn {
+    height: 24px;
+    padding: 0 8px;
+    font-size: 12px;
+    flex: 0 0 auto;
+}
+
 .task-tree {
     max-height: 320px;
     overflow-y: auto;
     padding: 4px 0;
+}
+
+/* 收起态底部那句：说清楚东西没丢，只是挪开了 */
+.task-folded-tip {
+    margin: 6px 2px 0;
+    font-size: 12.5px;
+    line-height: 1.65;
+    color: var(--ink-3);
+}
+
+/* 「复习」这类提示：不弹窗、不变红，就一行正常字 */
+.task-hint {
+    line-height: 1.7;
+    color: var(--ink-2);
 }
 
 .task-node {
