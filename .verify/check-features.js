@@ -360,7 +360,13 @@ app.whenReady().then(async () => {
         finishPomodoro(false);
         const btns = [...document.querySelectorAll('#modal-body button')];
         const rest = btns.find(b => /休息/.test(b.textContent));
-        const tag = document.querySelector('#modal-body p:last-child');
+        // 2026-12-01：按钮行改成 .modal-actions 之后，<p> 不再是 modal-body 的
+        // 最后一个子节点（它后面还有那个 div）。断言要的是"有一句提示"，
+        // 不是"它是最后一个节点"——按内容找，不按位置找。
+        // 注意不要在这里用 \d：这段代码是塞进模板字符串里的，\d 会被当成
+        // 普通 d，正则就永远匹配不上
+        const tag = [...document.querySelectorAll('#modal-body p')]
+            .find(p => p.textContent.indexOf('今天第') >= 0);
         return {
             doneToday: Store.sessionsOfDay(t).filter(x => !x.aborted).length,
             label: rest ? rest.textContent : null,

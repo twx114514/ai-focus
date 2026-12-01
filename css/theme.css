@@ -1238,16 +1238,20 @@ body.night-mode .paper-hint { color: var(--ink-2); }
 }
 
 /* --- 入定时长选择（确认框里） ------------------------------------- */
+/* 用 grid 而不是 flex-wrap：五个胶囊 + 自定义框正好排满弹窗内宽时，
+   flex 会因为差几个像素把输入框挤到第二行，左边留一个空白格；
+   用户看到的是一排长短不齐的框，像没做完。grid 让六格等分，
+   一律不换行，宽度再窄也只是缩，不会掉下去 */
 .dur-row {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr)) 68px;
     gap: 6px;
     align-items: center;
 }
 
 .dur-chip {
-    min-width: 48px;
-    padding: 0 10px;
+    min-width: 0;
+    padding: 0 4px;
 }
 
 /* 选中态不用实心填充：自定义色调里强调色可能被选得很浅，
@@ -1264,7 +1268,7 @@ body.night-mode .paper-hint { color: var(--ink-2); }
 }
 
 .dur-custom {
-    width: 82px;
+    width: 100%;
     height: 34px;
     padding: 0 8px;
     font-size: 12px;

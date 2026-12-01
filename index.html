@@ -892,6 +892,34 @@
                 </p>
             </div>
 
+            <!-- 日程与截止（2026-12-01）。
+                 和课表同页不同表：课是「每周二第 3-4 节」，日程是「这周五之前」。
+                 合成一张表的话，周视图每一格都会变成待办清单，课和事互相淹没 -->
+            <div class="card" id="event-card">
+                <h3>日程与截止 <span id="event-count"></span></h3>
+                <p style="font-size:12px;color:var(--ink-3);line-height:1.9;margin-bottom:12px;">
+                    课表管每周重复的课，这里管一次性的事：交作业、报名截止、约人、还书。
+                    <b>填了时间</b>就按时间提醒；<b>只填日期</b>，当天早上 8:00 提一次。
+                </p>
+
+                <div class="event-form">
+                    <input type="text" id="ev-title" class="guofeng-input"
+                           placeholder="要做什么，比如：交电路实验报告" maxlength="60">
+                    <input type="date" id="ev-date" class="guofeng-input">
+                    <input type="time" id="ev-time" class="guofeng-input" onchange="onEventTimeChange()">
+                    <select id="ev-remind" class="guofeng-select"></select>
+                    <button onclick="addEventFromForm()">加入日程</button>
+                </div>
+                <p id="ev-tip" class="ev-tip"></p>
+
+                <label class="check-field" style="margin-top:10px;">
+                    <input type="checkbox" id="ev-remind-on" onchange="onEventRemindToggle(this)">
+                    到点提醒我（系统通知 + 提示音；窗口在后台时还会闪任务栏）
+                </label>
+
+                <div id="event-list" class="event-list"></div>
+            </div>
+
             <div class="card">
                 <h3>导入 .ics 课表文件</h3>
                 <p style="font-size:12px;color:var(--ink-3);line-height:1.9;margin-bottom:10px;">

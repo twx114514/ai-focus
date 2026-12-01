@@ -36,6 +36,10 @@
             // 课表。slots 是节次到时间的映射，用户可以整表替换；
             // courses 里 weekday 1=周一 … 7=周日，from/to 是节次。
             timetable: { slots: [], courses: [] },
+
+            // 日程与截止（2026-12-01）。和 timetable 分开存：
+            // 课是周期性重复的，日程是单点的，合成一张表两边都算不清
+            events: [],
             settings: {
                 focusMin: 25,
                 breakMin: 5,
@@ -102,6 +106,11 @@
                 // 收没收到过浏览器扩展的上报。主进程只保留当天的记录，
                 // 所以「装过没有」必须自己记下来，不能靠 recent() 是否为空判断
                 extSeen: false,
+
+                // 日程到点提醒的总开关。分开一个，不复用 notifyDesktop：
+                // 分心提醒是"你走神了"，日程提醒是"你该交东西了"，
+                // 想关掉前者的打扰不该连带把截止提醒一起关掉
+                eventRemind: true,
             },
             streak: { lastDay: null, days: 0, cards: 1 },  // 连续打卡（第 142 项）
             badges: [],         // 徽章（第 143、155、156 项）
@@ -1012,6 +1021,135 @@
     }
 
     // -----------------------------------------------------------------------
+    // 日程与截止（2026-12-01）
+    //
+    // 课表回答「每周几第几节有课」，这里回答「哪一天之前要做完什么」。
+    // 故意不并成一张表：课是周期性重复的（第 1-16 周，每周二），日程是单点的
+    // （这周五交报告）。混在一起，周视图每个格子都会塞进待办，两边都看不清。
+    //
+    // 存事实：日期、时间、提前多久提醒。剩下的（还剩几天、逾期多久、
+    // 该不该现在提醒）全部读取时算——和 sessions 一样，不存推断值，
+    // 将来改提醒策略不用迁移历史数据。
+    // -----------------------------------------------------------------------
+    const REMIND_CHOICES = [
+        { v: -1, label: '不提醒' },
+        { v: 0, label: '准时提醒' },
+        { v: 10, label: '提前 10 分钟' },
+        { v: 30, label: '提前 30 分钟' },
+        { v: 60, label: '提前 1 小时' },
+        { v: 120, label: '提前 2 小时' },
+        { v: 1440, label: '提前 1 天' },
+    ];
+
+    function events() {
+        if (!Array.isArray(data.events)) data.events = [];
+        return data.events;
+    }
+
+    /** 截止时刻。只填日期不填时间 = 当天 23:59 前，这是"截止"的通行读法 */
+    function eventDue(ev) {
+        if (!ev || !ev.date) return null;
+        const d = new Date(ev.time ? `${ev.date}T${ev.time}` : `${ev.date}T23:59`);
+        return Number.isFinite(d.getTime()) ? d : null;
+    }
+
+    /**
+     * 提醒时刻。
+     *
+     * 全天事件（没填时间）固定在当天 08:00 提一次。为什么忽略提前量：
+     * 「今晚 23:59 截止」提前一天提，就变成昨天早上催，那时候他连这件事
+     * 都还没开始做，除了添乱没有别的作用。
+     */
+    function eventRemindAt(ev) {
+        if (!ev || !ev.date) return null;
+        const remind = Number(ev.remind);
+        if (remind < 0) return null;                       // -1 = 不提醒
+        if (!ev.time) {
+            const d = new Date(`${ev.date}T08:00`);
+            return Number.isFinite(d.getTime()) ? d : null;
+        }
+        const due = eventDue(ev);
+        if (!due) return null;
+        const off = Number.isFinite(remind) ? remind : 0;
+        return new Date(due.getTime() - off * 60000);
+    }
+
+    function addEvent(input) {
+        const t = String((input && input.title) || '').trim();
+        const date = String((input && input.date) || '').slice(0, 10);
+        // 日期格式不合法就不写。宁可返回 null 让界面提示，
+        // 也不要存一条 due 永远算不出来的记录——那种记录既排不进列表，也提醒不了
+        if (!t || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+
+        const time = String((input && input.time) || '');
+        const ev = {
+            id: uid(),
+            title: t.slice(0, 60),
+            date,
+            time: /^\d{2}:\d{2}$/.test(time) ? time : '',
+            remind: Number.isFinite(Number(input && input.remind)) ? Number(input.remind) : 0,
+            note: String((input && input.note) || '').slice(0, 120),
+            done: false,
+            createdAt: new Date().toISOString(),
+            firedAt: null,          // 提醒过的时间戳。去重靠它，不靠内存标记
+        };
+        events().push(ev);
+        save();
+        return ev;
+    }
+
+    function updateEvent(id, patch) {
+        const ev = events().find((x) => x.id === id);
+        if (!ev) return null;
+        const p = patch || {};
+        if (p.title != null) {
+            const t = String(p.title).trim().slice(0, 60);
+            if (t) ev.title = t;
+        }
+        if (p.date != null && /^\d{4}-\d{2}-\d{2}$/.test(String(p.date).slice(0, 10))) {
+            ev.date = String(p.date).slice(0, 10);
+        }
+        if (p.time != null) {
+            const s = String(p.time);
+            ev.time = /^\d{2}:\d{2}$/.test(s) ? s : '';
+        }
+        if (p.remind != null && Number.isFinite(Number(p.remind))) ev.remind = Number(p.remind);
+        if (p.note != null) ev.note = String(p.note).slice(0, 120);
+        if (p.done != null) {
+            ev.done = !!p.done;
+            if (ev.done) ev.doneAt = new Date().toISOString();
+        }
+        // 改了时间或提前量，之前那条"提醒过了"的记录就失效了——
+        // 不重置的话，改完时间不会再提醒一次，看起来像提醒坏了
+        if (p.date != null || p.time != null || p.remind != null) ev.firedAt = null;
+        save();
+        return ev;
+    }
+
+    function removeEvent(id) {
+        data.events = events().filter((x) => x.id !== id);
+        save();
+    }
+
+    /** 今天到期、还没勾掉的件数。今日诊断和卡片标题都用它，算法只有一份 */
+    function eventsToday() {
+        const today = todayKey();
+        return events().filter((e) => !e.done && e.date === today);
+    }
+
+    function eventsOverdue() {
+        const now = Date.now();
+        return events()
+            .filter((e) => {
+                if (e.done) return false;
+                const due = eventDue(e);
+                return due && due.getTime() < now;
+            })
+            // 按截止时刻正序：逾期里最该先说出口的是"最早就该做完的那件"
+            .sort((a, b) => eventDue(a).getTime() - eventDue(b).getTime());
+    }
+
+    // -----------------------------------------------------------------------
     // 打卡与等级（第 142、144 项）
     // -----------------------------------------------------------------------
     function bumpStreak() {
@@ -1294,7 +1432,9 @@
     //   replace —— 整份覆盖（换机器恢复备份）
     //   merge   —— 按 id 去重合并（两台机器各自记了一段，合起来看）
     // -----------------------------------------------------------------------
-    const ARRAY_FIELDS = ['sessions', 'tasks', 'distractions', 'commitments', 'reviews', 'notes'];
+    // events 也进合并清单：日程是"我答应过自己要做的事"，
+    // 换电脑时丢了比丢几条专注记录更难受
+    const ARRAY_FIELDS = ['sessions', 'tasks', 'distractions', 'commitments', 'reviews', 'notes', 'events'];
 
     function importJSON(text, { merge = true } = {}) {
         let parsed;
@@ -1376,6 +1516,8 @@
         setSessionReason,
         ttSlots, ttCourses, currentWeekNo, weekInRange, courseAt, todayCourses,
         addCourse, removeCourse, updateCourse, replaceCourses, setTermStart,
+        events, addEvent, updateEvent, removeEvent, eventDue, eventRemindAt,
+        eventsToday, eventsOverdue, REMIND_CHOICES,
         exportCSV, exportJSON, clearAll, clearRecords,
         importJSON, recoverZombies,
         get data() { return data; },

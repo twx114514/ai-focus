@@ -39,6 +39,9 @@ document.addEventListener('DOMContentLoaded', () => {
     startUptimeTicker();
     startDayRolloverWatch();
     startSedentaryWatch();
+    initEventForm();
+    // 开机就有到点的日程（比如昨晚设的"今早 8 点"），不用等第一个 30 秒心跳
+    checkEventReminders();
 
     // 原来这里挂了 window.blur → 语音喊「检测到离开专注页面」。
     // 2026-11-20 删掉：切到 Word 写笔记、打开文件框导音频、最小化应用
@@ -102,6 +105,7 @@ function renderAll() {
     renderReviews();
     renderDistractionLog();
     renderTimetable();
+    renderEvents();
     renderAnnual();
     renderPlanWarn();
     renderDailyBrief();
@@ -368,6 +372,9 @@ function startDayRolloverWatch() {
         // Key 是在主进程存的，用户在别处（重装、导入配置）改了这边看不到。
         // 这个心跳顺带问一次，内部有 5 秒节流，不会真的一直发 IPC
         refreshSetupAi();
+        // 日程提醒也挂这一个心跳。30 秒的粒度对"提前 10 分钟提醒"够用，
+        // 而且不用另起一个 setInterval 去管什么时候清掉
+        checkEventReminders();
     }, 30000);
 }
 
@@ -589,9 +596,58 @@ function switchTab(tabId, btn) {
 function showModal(title, body) {
     document.getElementById('modal-title').innerText = title;
     document.getElementById('modal-body').innerHTML = body;
+    // 上一次可能已经把默认的「我知道了」搬进 .modal-actions 里，
+    // 而那一行是 #modal-body 的子节点，刚才那句 innerHTML 连按钮一起清掉了。
+    // 不补回来，第二次打开的弹窗就只剩主动作、关不掉
+    ensureModalCloseButton();
     document.getElementById('global-modal').style.display = 'flex';
 }
 function closeModal() { document.getElementById('global-modal').style.display = 'none'; }
+
+/** 弹窗底下那个默认的「我知道了」。保证任何时候有且只有一个 */
+function ensureModalCloseButton() {
+    const content = document.querySelector('#global-modal .modal-content');
+    if (!content) return null;
+
+    let base = content.querySelector(':scope > button');
+    if (!base) {
+        base = document.createElement('button');
+        content.appendChild(base);
+    }
+    base.className = 'btn-red';
+    base.textContent = '我知道了';
+    base.onclick = closeModal;
+    base.style.marginLeft = '0';
+    return base;
+}
+
+/**
+ * 弹窗底部的按钮行：主动作在前，默认的「我知道了」降级成次要按钮、排在后面。
+ *
+ * 原来是 appendChild 到 #modal-body 里再加 margin-left:10px——两个按钮
+ * 一上一下，还因为那个外边距各自偏了半格，看着像没对齐。主动作和关闭
+ * 必须并排：并排是在说"二选一"，上下堆着是在说"两步"。
+ */
+function modalActions() {
+    const btns = [...arguments];
+    const body = document.getElementById('modal-body');
+    if (!body) return null;
+
+    const base = ensureModalCloseButton();
+
+    const row = document.createElement('div');
+    row.className = 'modal-actions';
+    btns.forEach((b) => { if (b) row.appendChild(b); });
+
+    if (btns.length && base) {
+        // 有主动作时，关闭按钮就不再是"红按钮"——两个同等红按钮会让人
+        // 以为都得点
+        base.className = '';
+    }
+    if (base) row.appendChild(base);
+    body.appendChild(row);
+    return row;
+}
 
 // ---------------------------------------------------------------------------
 // 彻底退出
@@ -643,26 +699,22 @@ function askQuitApp() {
         <p>已经坐了 <b>${done}</b> 分钟。现在退出，这一场会记为中断${done > 0 ? '，时长照样记进统计' : '，不足 1 分钟不计时长'}。</p>
         <p style="font-size:13px;color:var(--ink-3);margin-top:10px;">如果只是想让它别挡着，点右上角 × 收进托盘就好，计时不会停。</p>`);
 
-    const body = document.getElementById('modal-body');
-    if (!body) return;
     const keep = document.createElement('button');
     keep.className = 'mini-btn';
     keep.textContent = '收进托盘';
-    keep.style.marginLeft = '10px';
     keep.onclick = () => {
         closeModal();
         // window.close() 会走到主进程那个 close 处理器：有托盘就 preventDefault
         // 再 hide()，没有托盘就真关。所以这一句就是「收进托盘」的正规走法
         window.close();
     };
-    body.appendChild(keep);
 
     const go = document.createElement('button');
     go.className = 'btn-red';
     go.textContent = '结束并退出';
-    go.style.marginLeft = '10px';
     go.onclick = () => { closeModal(); quitWithRunningSession(); };
-    body.appendChild(go);
+
+    modalActions(keep, go);
 }
 
 /** 从看板的空状态跳到番茄钟。空状态那句「去做一次专注」点了要真的能去 */
@@ -673,6 +725,15 @@ function goFocus() {
         const w = document.querySelector('.focus-wrapper');
         if (w) w.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }, 120);
+}
+
+/** 跳到课程表页（日程也在那一页）。提醒点了没反应，等于没提醒 */
+function goTimetable() {
+    const nav = [...document.querySelectorAll('.nav-btn')]
+        .find((b) => (b.getAttribute('onclick') || '').includes('tab-timetable'));
+    if (nav) switchTab('tab-timetable', nav);
+    const card = document.getElementById('event-card');
+    if (card) setTimeout(() => card.scrollIntoView({ block: 'start', behavior: 'smooth' }), 120);
 }
 
 // ===========================================================================
@@ -846,18 +907,16 @@ function startPomodoro(element, opts) {
         </label>
         <p style="font-size:12px;color:#999;margin-top:12px;">确认后开始计时。中途切屏会被真实记录，结束时写进复盘。</p>
     `);
-    const body = document.getElementById('modal-body');
     const btn = document.createElement('button');
     btn.className = 'btn-red';
     btn.textContent = '确认入定';
-    btn.style.marginLeft = '10px';
     btn.onclick = () => {
         const tmp = document.getElementById('commit-check-tmp');
         if (!tmp || !tmp.checked) { if (tmp) tmp.focus(); return; }
         closeModal();
         reallyStart(pendingMinutes, taskName, taskId);
     };
-    body.appendChild(btn);
+    modalActions(btn);
 }
 
 /** 点时长胶囊：只改待定值和预览，不动设置 */
@@ -1079,33 +1138,34 @@ function finishPomodoro(aborted) {
         const restMin = isLong ? (s.longBreakMin || 15) : (s.breakMin || 5);
 
         const body = document.getElementById('modal-body');
-        if (body) {
-            const restBtn = document.createElement('button');
-            restBtn.className = 'mini-btn';
-            restBtn.textContent = `休息 ${restMin} 分钟`;
-            restBtn.style.marginLeft = '10px';
-            restBtn.onclick = () => startBreak(restMin);
-            body.appendChild(restBtn);
 
-            if (isLong) {
-                const tag = document.createElement('p');
-                tag.style.cssText = 'font-size:12px;color:var(--ink-3);margin-top:10px;';
-                tag.textContent = `今天第 ${doneToday} 个，来个长一点的。`;
-                body.appendChild(tag);
-            }
-        }
-        // 自定义奖励：到了约定的次数，把用户自己写的那句话还给他
+        // 自定义奖励：到了约定的次数，把用户自己写的那句话还给他。
+        // 先于按钮插入——放在按钮下面，会变成"点完休息才看见奖励"
         const reward = checkReward();
-        if (reward) {
-            const body2 = document.getElementById('modal-body');
-            if (body2) {
-                const p = document.createElement('p');
-                p.style.cssText = 'margin-top:14px;padding:10px 12px;border-left:3px solid #c84b31;'
-                    + 'background:rgba(200,75,49,.06);font-size:13px;line-height:1.8;';
-                p.textContent = '奖励解锁：' + reward;
-                body2.appendChild(p);
-            }
+        if (reward && body) {
+            const p = document.createElement('p');
+            p.style.cssText = 'margin-top:14px;padding:10px 12px;border-left:3px solid #c84b31;'
+                + 'background:rgba(200,75,49,.06);font-size:13px;line-height:1.8;';
+            p.textContent = '奖励解锁：' + reward;
+            body.appendChild(p);
         }
+
+        if (isLong && body) {
+            const tag = document.createElement('p');
+            tag.style.cssText = 'font-size:12px;color:var(--ink-3);margin-top:10px;';
+            tag.textContent = `今天第 ${doneToday} 个，来个长一点的。`;
+            body.appendChild(tag);
+        }
+
+        // 和「我知道了」并排。原来也是 appendChild，于是「休息」在上、
+        // 「我知道了」在下，中间还错开半格——休息按钮本来是最该点的那个，
+        // 摆在边上比摆在上边更容易点到
+        const restBtn = document.createElement('button');
+        restBtn.className = 'mini-btn';
+        restBtn.textContent = `休息 ${restMin} 分钟`;
+        restBtn.onclick = () => startBreak(restMin);
+        modalActions(restBtn);
+
         speak('入定完成，休息一下。');
     }
 }
@@ -3573,6 +3633,312 @@ function onTermStartChange(el) {
     renderBestHours();
 }
 
+// ===========================================================================
+// 日程与截止（2026-12-01）
+//
+// 和课表同一页、不同一张表。课表回答「每周二第 3-4 节」，日程回答
+// 「这周五之前」。两者都是"某天要发生的事"，但一个是周期性重复，
+// 一个是单点；并成一张表，周视图每一格都会变成待办清单，课和事互相淹没。
+//
+// 这一块只负责三件事：把事写进去、按时间排出来、到点提醒一次。
+// 不做重复日程（每周例会那种用课表）、不做子任务（用任务树）、
+// 不做日历同步（那要联网，和"纯本地"冲突）。
+// ===========================================================================
+
+/** 把毫秒差说成人话。1 小时内按分钟，2 天内按小时，再往上按天 */
+function humanSpan(ms) {
+    const min = Math.max(1, Math.round(Math.abs(ms) / 60000));
+    if (min < 60) return min + ' 分钟';
+    const h = Math.round(min / 60);
+    if (h < 48) return h + ' 小时';
+    return Math.round(h / 24) + ' 天';
+}
+
+/** 8/15 这种短日期。跨年了才带年份，不然每行都多四个字符 */
+function shortDay(dateStr) {
+    const s = String(dateStr || '');
+    const d = new Date(s + 'T00:00:00');
+    if (!Number.isFinite(d.getTime())) return s;
+    const sameYear = d.getFullYear() === new Date().getFullYear();
+    return (sameYear ? '' : d.getFullYear() + '/') + (d.getMonth() + 1) + '/' + d.getDate();
+}
+
+/** 提醒标签。全天事件写死「当天 8:00」，因为它不走提前量 */
+function remindLabel(ev) {
+    const v = Number(ev.remind);
+    if (!Number.isFinite(v) || v < 0) return '不提醒';
+    if (!ev.time) return '当天 8:00';
+    if (v === 0) return '准时';
+    if (v === 1440) return '提前 1 天';
+    if (v >= 60) return '提前 ' + Math.round(v / 60) + ' 小时';
+    return '提前 ' + v + ' 分钟';
+}
+
+/**
+ * 提醒下拉。有没有填时间，选项不一样：
+ * 全天事件给「提前 1 天」是假的——那会变成昨天早上催，那时候他还没开始做
+ */
+function fillEventRemindOptions() {
+    const sel = document.getElementById('ev-remind');
+    if (!sel) return;
+    const hasTime = !!(document.getElementById('ev-time') || {}).value;
+    const keep = sel.value;
+    const list = hasTime ? Store.REMIND_CHOICES : Store.REMIND_CHOICES.filter((o) => o.v <= 0);
+    sel.innerHTML = list.map((o) => {
+        const label = o.v === 0 && !hasTime ? '当天 8:00 提醒' : o.label;
+        return `<option value="${o.v}">${label}</option>`;
+    }).join('');
+    // 默认给"到点提醒"，不给"不提醒"：加一件事却收不到任何回响，
+    // 等于把提醒功能做成了摆设。要关的人自己会选第一个
+    if (list.some((o) => String(o.v) === String(keep))) sel.value = keep;
+    else sel.value = '0';
+}
+
+function onEventTimeChange() {
+    fillEventRemindOptions();
+    const tip = document.getElementById('ev-tip');
+    const time = (document.getElementById('ev-time') || {}).value;
+    if (tip && !tip.classList.contains('is-bad')) {
+        tip.textContent = time
+            ? '到 ' + time + ' 会提醒一次。想提前多久，右边那格自己选。'
+            : '不填时间就是全天——当天早上 8:00 提一次，截止算到 23:59。';
+    }
+}
+
+function onEventRemindToggle(el) {
+    Store.settings.eventRemind = !!el.checked;
+    Store.save();
+}
+
+/** 日程表单的初始状态：日期默认今天（加"今天之内要做的事"占九成），
+ *  提醒下拉跟着"有没有填时间"变，开关状态从设置读回来 */
+function initEventForm() {
+    const date = document.getElementById('ev-date');
+    if (date && !date.value) date.value = Store.todayKey();
+    fillEventRemindOptions();
+    const on = document.getElementById('ev-remind-on');
+    if (on) on.checked = Store.settings.eventRemind !== false;
+    // 回车就加，和任务输入框一个手感
+    const title = document.getElementById('ev-title');
+    if (title) {
+        title.addEventListener('keypress', (e) => { if (e.key === 'Enter') addEventFromForm(); });
+    }
+}
+
+function addEventFromForm() {
+    const title = document.getElementById('ev-title');
+    const date = document.getElementById('ev-date');
+    const time = document.getElementById('ev-time');
+    const remind = document.getElementById('ev-remind');
+    const tip = document.getElementById('ev-tip');
+    const say = (msg, bad) => {
+        if (!tip) return;
+        tip.textContent = msg;
+        tip.classList.toggle('is-bad', !!bad);
+    };
+
+    if (!title || !title.value.trim()) {
+        say('先写清楚要做什么——「交电路实验报告」比「实验」有用得多。', true);
+        if (title) title.focus();
+        return;
+    }
+    if (!date || !date.value) {
+        say('选一个日期。只填日期也行，当天早上会提醒。', true);
+        if (date) date.focus();
+        return;
+    }
+
+    const ev = Store.addEvent({
+        title: title.value,
+        date: date.value,
+        time: time ? time.value : '',
+        remind: remind ? remind.value : 0,
+    });
+    if (!ev) {
+        say('日期读不出来，检查一下是不是 2026-12-03 这种格式。', true);
+        return;
+    }
+
+    title.value = '';
+    say('已加入：' + shortDay(ev.date) + (ev.time ? ' ' + ev.time : ' 全天') + '。到点会提醒你。');
+    renderEvents();
+    renderDailyBrief();
+}
+
+function toggleEventDone(id, el) {
+    Store.updateEvent(id, { done: !!(el && el.checked) });
+    renderEvents();
+    renderDailyBrief();
+}
+
+function removeEventById(id) {
+    Store.removeEvent(id);
+    renderEvents();
+    renderDailyBrief();
+}
+
+/**
+ * 日程列表。分四组：逾期 / 今天 / 明天 / 之后，已勾掉的收进最后。
+ *
+ * 为什么分组而不是一张平表：日程最要紧的信息不是"是什么"，是"还有多久"。
+ * 平表里今天 23:59 和下个月 15 号长得一样，扫一遍才知道哪个急。
+ */
+function renderEvents() {
+    const box = document.getElementById('event-list');
+    if (!box) return;
+    const countEl = document.getElementById('event-count');
+    const now = Date.now();
+    const today = Store.todayKey();
+
+    const tmrDate = new Date();
+    tmrDate.setDate(tmrDate.getDate() + 1);
+    const tmr = Store.dayKey(tmrDate);
+
+    const rows = Store.events().map((e) => {
+        const due = Store.eventDue(e);
+        return { e, due, t: due ? due.getTime() : Infinity };
+    });
+
+    const open = rows.filter((x) => !x.e.done).sort((a, b) => a.t - b.t);
+    const done = rows.filter((x) => x.e.done).sort((a, b) => b.t - a.t);
+
+    const buckets = [
+        { key: 'late', label: '已过期', list: [] },
+        { key: 'today', label: '今天', list: [] },
+        { key: 'tmr', label: '明天', list: [] },
+        { key: 'later', label: '之后', list: [] },
+        { key: 'done', label: '已完成', list: [] },
+    ];
+    open.forEach((x) => {
+        if (x.t < now) buckets[0].list.push(x);
+        else if (x.e.date === today) buckets[1].list.push(x);
+        else if (x.e.date === tmr) buckets[2].list.push(x);
+        else buckets[3].list.push(x);
+    });
+    buckets[4].list = done;
+
+    // 标题那行数字：只说今天和逾期，说总数没意义（总数只会越来越大）。
+    // 「今天」只数还没过点的——已经过点的今天那几件在「已过期」里报，
+    // 两边都算一遍会变成"今天 2 件 · 逾期 2 件"却只看到一行
+    if (countEl) {
+        const openToday = open.filter((x) => x.e.date === today && x.t >= now).length;
+        const late = buckets[0].list.length;
+        const parts = [];
+        if (openToday) parts.push(`今天 ${openToday} 件`);
+        if (late) parts.push(`逾期 ${late} 件`);
+        countEl.textContent = parts.length
+            ? `（${parts.join(' · ')}）`
+            : (rows.length ? '（都清完了）' : '');
+        countEl.style.cssText = 'font-weight:400;font-size:12px;color:' + (late ? '#c84b31' : '#999') + ';';
+    }
+
+    if (!rows.length) {
+        box.innerHTML = '<p class="empty-tip">还没有日程。上面填一件——比如「周五之前交实验报告」，选个日期，回车。</p>';
+        return;
+    }
+
+    const html = buckets.filter((b) => b.list.length).map((b) => {
+        const items = b.list.map((x) => {
+            const e = x.e;
+            const late = !e.done && x.t < now;
+            const when = shortDay(e.date) + (e.time ? ' ' + e.time : ' 全天');
+            const left = e.done
+                ? ''
+                : `<span class="${late ? 'ev-late' : ''}">${late ? '已过 ' : '还剩 '}${humanSpan(x.t - now)}</span>`;
+            return `<div class="ev-row${late ? ' is-late' : ''}${e.done ? ' is-done' : ''}">
+                <input type="checkbox"${e.done ? ' checked' : ''}
+                       onchange="toggleEventDone('${e.id}', this)"
+                       aria-label="标记完成">
+                <div class="ev-main">
+                    <div class="ev-title">${escapeHTML(e.title)}</div>
+                    <div class="ev-meta">
+                        <span>${when}</span>
+                        ${left}
+                        <span>提醒：${remindLabel(e)}</span>
+                        ${e.note ? `<span>${escapeHTML(e.note)}</span>` : ''}
+                    </div>
+                </div>
+                <button type="button" class="ev-x" onclick="removeEventById('${e.id}')"
+                        title="删除">×</button>
+            </div>`;
+        }).join('');
+        return `<div class="ev-group">${b.label}</div>${items}`;
+    }).join('');
+
+    box.innerHTML = html;
+}
+
+/**
+ * 到点提醒。挂在现有的 30 秒心跳上，不另起定时器——
+ * 多一个 setInterval 就多一个"什么时候被清掉"的问题。
+ *
+ * 只认「到点后 10 分钟内」这一个窗口：关了一夜电脑，第二天开机不该
+ * 把昨晚漏掉的五六条一起弹出来。那不是提醒，那是罚单。
+ */
+function checkEventReminders() {
+    if (!Store.settings.eventRemind) return;
+    const now = Date.now();
+    const WINDOW = 10 * 60000;
+    let fired = 0;
+
+    Store.events().forEach((e) => {
+        if (e.done || e.firedAt) return;
+        const at = Store.eventRemindAt(e);
+        if (!at) return;
+        const t = at.getTime();
+        if (now < t || now > t + WINDOW) return;
+        e.firedAt = new Date().toISOString();
+        fireEventReminder(e);
+        fired += 1;
+    });
+
+    if (fired) {
+        Store.save();          // firedAt 必须落盘，否则重启后会重复提醒
+        renderEvents();
+        renderDailyBrief();
+    }
+}
+
+function fireEventReminder(e) {    const due = Store.eventDue(e);
+    const when = shortDay(e.date) + (e.time ? ' ' + e.time : ' 全天（23:59 截止）');
+    const left = due ? due.getTime() - Date.now() : 0;
+    const sub = left > 60000
+        ? `还有 ${humanSpan(left)} · 截止 ${when}`
+        : `到点了 · ${when}`;
+
+    // 应用内轻提示：窗口在前台时，系统通知往往被折叠，只有这一条看得见。
+    // 点一下直接跳到日程那一页——提示里说"还有 2 小时"，人会想顺手把它勾掉
+    pushToast('日程提醒', e.title, sub, goTimetable);
+
+    if (window.Sound && typeof Sound.alert === 'function') {
+        try { Sound.alert(); } catch (_) { }
+    }
+
+    // 窗口在后台才发系统通知 + 闪任务栏。前台已经有一条了，
+    // 再发通知等于同一件事说两遍
+    if (!document.hasFocus()) {
+        if (Store.settings.notifyFlash !== false && window.host && window.host.setFlash) {
+            window.host.setFlash(true).catch(() => { });
+        }
+        if (Store.settings.notifyDesktop !== false && 'Notification' in window) {
+            try {
+                const n = new Notification('日程提醒 · ' + (e.time || '全天'), {
+                    body: e.title + '\n' + sub,
+                    tag: 'ev-' + e.id,
+                });
+                n.onclick = () => {
+                    if (window.host && window.host.focusWindow) window.host.focusWindow();
+                    const nav = [...document.querySelectorAll('.nav-btn')]
+                        .find((b) => (b.getAttribute('onclick') || '').includes('tab-timetable'));
+                    if (nav) switchTab('tab-timetable', nav);
+                    n.close();
+                };
+            } catch (_) { /* 系统禁了通知，还有提示音和托盘图标 */ }
+        }
+    }
+}
+
+
 /** 分心去向的显示名：有域名就写域名，没有就把进程名换成中文 */
 function placeLabel(item) {
     if (!item) return '';
@@ -3781,6 +4147,18 @@ function renderDailyBrief() {
 
     if (st.distractPerHour >= 6) {
         parts.push(`分心率 <b>${st.distractPerHour}</b> 次／小时偏高，把手机放到看不见的地方，比靠意志力管用。`);
+    }
+    // 日程排在专注进度后面、分心前面：它是"外部有时间点的事"，
+    // 比"你今天坐得够不够"更硬——坐得再久，报告没交也是没交
+    const lateEv = Store.eventsOverdue ? Store.eventsOverdue() : [];
+    const todayEv = Store.eventsToday ? Store.eventsToday() : [];
+    if (lateEv.length) {
+        // 「最早的」而不是「最近的」：eventsOverdue 按截止时刻正序，
+        // 第一件是拖得最久的那件，不是时间上离现在最近的那件
+        parts.push(`有 <b>${lateEv.length}</b> 件日程过点了还没勾掉，最早的是「${escapeHTML(lateEv[0].title)}」。`);
+    }
+    if (todayEv.length) {
+        parts.push(`今天还有 <b>${todayEv.length}</b> 件到期。`);
     }
     if (top && top.count >= 2) {
         parts.push(`近 7 天分心最常去 <b>${escapeHTML(placeLabel(top))}</b>，${top.count} 次。`);
@@ -4235,11 +4613,8 @@ function openBadgeBook() {
 // 用右下角的轻提示而不是弹窗：弹窗要人点「知道了」，等于用一次打断换一条
 // 好消息——专注刚结束的时候，最不该做的就是再拦他一次。
 // ---------------------------------------------------------------------------
-function announceNewBadges() {
-    if (!Store.takeNewBadges) return;
-    const fresh = Store.takeNewBadges();
-    if (!fresh.length) return;
-
+/** 右下角那个轻提示栈。成就和日程提醒共用，免得各建一个、位置还错开 */
+function ensureToastStack() {
     let stack = document.getElementById('toast-stack');
     if (!stack) {
         stack = document.createElement('div');
@@ -4247,6 +4622,46 @@ function announceNewBadges() {
         stack.className = 'toast-stack';
         document.body.appendChild(stack);
     }
+    return stack;
+}
+
+/**
+ * 通用轻提示：一行标题 + 一行正文。
+ * 和成就那条用同一套样式：这类消息的地位是一样的——说一声就好，不要人回应。
+ */
+function pushToast(head, title, sub, onClick) {
+    const stack = ensureToastStack();
+    const box = document.createElement('div');
+    box.className = 'badge-toast event-toast';
+    box.innerHTML = `
+        <div class="badge-toast-head">${escapeHTML(head)}</div>
+        <div class="badge-toast-names"><b>${escapeHTML(title)}</b></div>
+        <div class="badge-toast-desc">${escapeHTML(sub || '')}</div>
+        <button type="button" class="badge-toast-x" aria-label="关闭">×</button>`;
+    box.querySelector('.badge-toast-x').addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        box.remove();
+    });
+    if (onClick) {
+        box.style.cursor = 'pointer';
+        box.addEventListener('click', onClick);
+    }
+    stack.appendChild(box);
+
+    // 日程提醒比成就多留一会儿：成就看一眼就懂，提醒要看清"还有多久"
+    setTimeout(() => {
+        box.classList.add('is-out');
+        setTimeout(() => box.remove(), 320);
+    }, onClick ? 9000 : 6000);
+    return box;
+}
+
+function announceNewBadges() {
+    if (!Store.takeNewBadges) return;
+    const fresh = Store.takeNewBadges();
+    if (!fresh.length) return;
+
+    const stack = ensureToastStack();
 
     const box = document.createElement('div');
     box.className = 'badge-toast';

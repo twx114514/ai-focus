@@ -411,6 +411,18 @@ button {
     box-shadow: 0 10px 30px rgba(0,0,0,0.2);
 }
 
+/* 弹窗底部的按钮行。
+   原来是往 #modal-body 里 appendChild，主动作和默认的「我知道了」
+   一上一下，各自还带 margin-left:10px，错开半格。并排是在说"二选一"，
+   上下堆着是在说"两步"——弹窗里从来没第二步 */
+.modal-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    justify-content: center;
+    margin-top: 18px;
+}
+
 .restore-task-box {
     font-size: 20px;
     color: #333;
@@ -836,6 +848,138 @@ button {
     border-radius: 4px;
     background: var(--card, #fff);
     color: var(--ink-1, #333);
+}
+
+/* ==========================================================================
+   日程与截止（2026-12-01）
+   一行放完：事项、日期、时间、提醒、加入。五项挤在一行是有意的——
+   "加一件事"要是变成填表，人就不会加了；能一行回车就完的事才有人用
+   ========================================================================== */
+.event-form {
+    display: grid;
+    grid-template-columns: minmax(0, 2.2fr) 150px 112px minmax(118px, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+}
+
+.event-form .guofeng-input,
+.event-form .guofeng-select {
+    margin: 0;
+    height: 38px;
+}
+
+.event-form button {
+    height: 38px;
+    padding: 0 16px;
+    flex: 0 0 auto;
+}
+
+.ev-tip {
+    font-size: 12px;
+    line-height: 1.8;
+    margin-top: 8px;
+    color: var(--ink-3);
+    min-height: 18px;
+}
+
+.ev-tip.is-bad {
+    color: #c84b31;
+}
+
+.event-list {
+    margin-top: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.ev-group {
+    font-size: 12px;
+    color: var(--ink-3);
+    margin-top: 10px;
+    margin-bottom: 2px;
+    letter-spacing: .04em;
+}
+
+.ev-group:first-child {
+    margin-top: 0;
+}
+
+.ev-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 9px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--card-2);
+}
+
+/* 逾期不刷红底：整块变红会让人不敢看这一栏，而这一栏最该被看见。
+   只在左边加一条竖线，够醒目又不刺眼 */
+.ev-row.is-late {
+    border-left: 3px solid #c84b31;
+}
+
+.ev-row.is-done {
+    opacity: .5;
+}
+
+.ev-row.is-done .ev-title {
+    text-decoration: line-through;
+}
+
+.ev-row input[type="checkbox"] {
+    margin-top: 3px;
+    flex: 0 0 auto;
+}
+
+.ev-main {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.ev-title {
+    font-size: 14px;
+    color: var(--ink-1);
+    word-break: break-all;
+}
+
+.ev-meta {
+    font-size: 12px;
+    color: var(--ink-3);
+    margin-top: 3px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.ev-late {
+    color: #c84b31;
+}
+
+.ev-row .ev-x {
+    flex: 0 0 auto;
+    height: 26px;
+    padding: 0 8px;
+    font-size: 12px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ink-3);
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.ev-row .ev-x:hover {
+    color: #c84b31;
+    border-color: rgba(200, 75, 49, .4);
+}
+
+.event-list .empty-tip {
+    font-size: 13px;
+    color: var(--ink-3);
+    padding: 6px 0;
 }
 
 /* ==========================================================================
