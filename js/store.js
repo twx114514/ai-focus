@@ -1031,19 +1031,80 @@
     // 该不该现在提醒）全部读取时算——和 sessions 一样，不存推断值，
     // 将来改提醒策略不用迁移历史数据。
     // -----------------------------------------------------------------------
-    const REMIND_CHOICES = [
+    // 提醒由「提前几天」和「那天几点」两件事决定。
+    //
+    // 2026-12-01 之前只有「提前 N 分钟」一个下拉，整天事件还被写死 8:00——
+    // 用户要的「提前一周的晚上八点提醒我交材料」表达不出来。分钟偏移也
+    // 天然错：提前一天是 1440，跨月跨年还得自己数。
+    const REMIND_DAY_CHOICES = [
         { v: -1, label: '不提醒' },
-        { v: 0, label: '准时提醒' },
-        { v: 10, label: '提前 10 分钟' },
-        { v: 30, label: '提前 30 分钟' },
-        { v: 60, label: '提前 1 小时' },
-        { v: 120, label: '提前 2 小时' },
-        { v: 1440, label: '提前 1 天' },
+        { v: 0, label: '当天' },
+        { v: 1, label: '提前 1 天' },
+        { v: 2, label: '提前 2 天' },
+        { v: 3, label: '提前 3 天' },
+        { v: 7, label: '提前 1 周' },
+        { v: 14, label: '提前 2 周' },
     ];
+
+    const DEFAULT_REMIND_CLOCK = '08:00';
 
     function events() {
         if (!Array.isArray(data.events)) data.events = [];
+        migrateEventRemind();
         return data.events;
+    }
+
+    function pad2(n) { return String(n).padStart(2, '0'); }
+
+    /**
+     * 旧记录（只有 remind 分钟偏移）转成新的 remindDays + remindClock。
+     *
+     * 幂等：已经有 remindClock 的直接跳过。放在 events() 里做，是因为
+     * 所有读路径都从这里过——不需要在启动流程里另外记得调一次。
+     */
+    function migrateEventRemind() {
+        let touched = 0;
+        data.events.forEach((ev) => {
+            if (!ev || (ev.remindDays != null && ev.remindClock)) return;
+            const old = Number(ev.remind);
+            let days = 0;
+            let clock = DEFAULT_REMIND_CLOCK;
+
+            if (Number.isFinite(old) && old < 0) {
+                days = -1;
+            } else if (Number.isFinite(old) && old > 0 && ev.time) {
+                // 「提前 30 分钟」这类：先算出绝对时刻，再反解成「几天 + 几点」，
+                // 这样迁移后的显示仍是原来那个时间点，不会因为换算法往前跳一天
+                const due = eventDue(ev);
+                if (due) {
+                    const at = new Date(due.getTime() - old * 60000);
+                    clock = pad2(at.getHours()) + ':' + pad2(at.getMinutes());
+                    const sameDay = new Date(`${ev.date}T00:00`).getTime();
+                    const atDay = new Date(`${dayKey(at)}T00:00`).getTime();
+                    days = Math.max(0, Math.round((sameDay - atDay) / 86400000));
+                }
+            }
+            // 全天事件（没填时间）旧的固定 8:00，正好等于新默认值
+
+            ev.remindDays = days;
+            ev.remindClock = clock;
+            delete ev.remind;
+            touched += 1;
+        });
+        if (touched) save();
+    }
+
+    /** 校验提醒设置。返回 null 表示没问题，否则是一句给人看的话 */
+    function checkRemind(ev) {
+        const days = Number(ev && ev.remindDays);
+        if (!Number.isFinite(days) || days < 0) return null;
+        const clock = String((ev && ev.remindClock) || DEFAULT_REMIND_CLOCK);
+        // 提醒晚于截止，等于没提醒。同一天的才需要判；提前几天的提醒
+        // 本来就在截止之前，怎么设都到得了
+        if (days === 0 && ev.time && /^\d{2}:\d{2}$/.test(clock) && clock >= ev.time) {
+            return `提醒时刻 ${clock} 不早于截止时间 ${ev.time}，到点提醒会被跳过。`;
+        }
+        return null;
     }
 
     /** 截止时刻。只填日期不填时间 = 当天 23:59 前，这是"截止"的通行读法 */
@@ -1054,24 +1115,24 @@
     }
 
     /**
-     * 提醒时刻。
+     * 提醒时刻 = 截止日往前推 N 天的那一天的 remindClock。
      *
-     * 全天事件（没填时间）固定在当天 08:00 提一次。为什么忽略提前量：
-     * 「今晚 23:59 截止」提前一天提，就变成昨天早上催，那时候他连这件事
-     * 都还没开始做，除了添乱没有别的作用。
+     * 为什么不再对全天事件特殊处理：以前没有「几点提醒」这一项，只能
+     * 替他定 8:00；现在时间是他自己选的，再强行改回 8:00 就是抢方向盘。
+     * 默认值仍在表单上给 8:00，但那是默认，不是规则。
      */
     function eventRemindAt(ev) {
         if (!ev || !ev.date) return null;
-        const remind = Number(ev.remind);
-        if (remind < 0) return null;                       // -1 = 不提醒
-        if (!ev.time) {
-            const d = new Date(`${ev.date}T08:00`);
-            return Number.isFinite(d.getTime()) ? d : null;
-        }
-        const due = eventDue(ev);
-        if (!due) return null;
-        const off = Number.isFinite(remind) ? remind : 0;
-        return new Date(due.getTime() - off * 60000);
+        const days = Number(ev.remindDays);
+        if (days < 0) return null;                         // -1 = 不提醒
+        const clock = /^\d{2}:\d{2}$/.test(String(ev.remindClock || ''))
+            ? ev.remindClock
+            : DEFAULT_REMIND_CLOCK;
+        const d = new Date(`${ev.date}T${clock}`);
+        if (!Number.isFinite(d.getTime())) return null;
+        // 减天数用 setDate，不用 -N*86400000：夏令时那天没有 24 小时
+        d.setDate(d.getDate() - (Number.isFinite(days) ? days : 0));
+        return d;
     }
 
     function addEvent(input) {
@@ -1082,12 +1143,15 @@
         if (!t || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
 
         const time = String((input && input.time) || '');
+        const daysIn = Number(input && input.remindDays);
+        const clockIn = String((input && input.remindClock) || '');
         const ev = {
             id: uid(),
             title: t.slice(0, 60),
             date,
             time: /^\d{2}:\d{2}$/.test(time) ? time : '',
-            remind: Number.isFinite(Number(input && input.remind)) ? Number(input.remind) : 0,
+            remindDays: Number.isFinite(daysIn) ? Math.max(-1, Math.round(daysIn)) : 0,
+            remindClock: /^\d{2}:\d{2}$/.test(clockIn) ? clockIn : DEFAULT_REMIND_CLOCK,
             note: String((input && input.note) || '').slice(0, 120),
             done: false,
             createdAt: new Date().toISOString(),
@@ -1113,15 +1177,23 @@
             const s = String(p.time);
             ev.time = /^\d{2}:\d{2}$/.test(s) ? s : '';
         }
-        if (p.remind != null && Number.isFinite(Number(p.remind))) ev.remind = Number(p.remind);
+        if (p.remindDays != null && Number.isFinite(Number(p.remindDays))) {
+            ev.remindDays = Math.max(-1, Math.round(Number(p.remindDays)));
+        }
+        if (p.remindClock != null) {
+            const c = String(p.remindClock);
+            ev.remindClock = /^\d{2}:\d{2}$/.test(c) ? c : DEFAULT_REMIND_CLOCK;
+        }
         if (p.note != null) ev.note = String(p.note).slice(0, 120);
         if (p.done != null) {
             ev.done = !!p.done;
             if (ev.done) ev.doneAt = new Date().toISOString();
         }
-        // 改了时间或提前量，之前那条"提醒过了"的记录就失效了——
+        // 改了时间、提前天数或提醒时刻，之前那条"提醒过了"的记录就失效了——
         // 不重置的话，改完时间不会再提醒一次，看起来像提醒坏了
-        if (p.date != null || p.time != null || p.remind != null) ev.firedAt = null;
+        if (p.date != null || p.time != null || p.remindDays != null || p.remindClock != null) {
+            ev.firedAt = null;
+        }
         save();
         return ev;
     }
@@ -1517,7 +1589,8 @@
         ttSlots, ttCourses, currentWeekNo, weekInRange, courseAt, todayCourses,
         addCourse, removeCourse, updateCourse, replaceCourses, setTermStart,
         events, addEvent, updateEvent, removeEvent, eventDue, eventRemindAt,
-        eventsToday, eventsOverdue, REMIND_CHOICES,
+        eventsToday, eventsOverdue, checkRemind,
+        REMIND_DAY_CHOICES, DEFAULT_REMIND_CLOCK,
         exportCSV, exportJSON, clearAll, clearRecords,
         importJSON, recoverZombies,
         get data() { return data; },

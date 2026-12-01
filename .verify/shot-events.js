@@ -37,11 +37,11 @@ app.whenReady().then(async () => {
         Store.data.events.length = 0;
         const today = Store.todayKey();
         const d1 = new Date(); d1.setDate(d1.getDate()+2);
-        Store.addEvent({title:'交电路实验报告', date: today, time:'23:59', remind:60});
-        Store.addEvent({title:'高数第三章习题', date: Store.dayKey(d1), time:'', remind:0});
-        Store.addEvent({title:'报名六级', date: today, time:'09:00', remind:0});
+        Store.addEvent({title:'交电路实验报告', date: today, time:'23:59', remindDays:0, remindClock:'20:00'});
+        Store.addEvent({title:'高数第三章习题', date: Store.dayKey(d1), time:'', remindDays:1, remindClock:'21:00'});
+        Store.addEvent({title:'报名六级', date: today, time:'09:00', remindDays:-1, remindClock:'08:00'});
         const past = new Date(); past.setDate(past.getDate()-1);
-        Store.addEvent({title:'还图书馆的书', date: Store.dayKey(past), time:'18:00', remind:0});
+        Store.addEvent({title:'还图书馆的书', date: Store.dayKey(past), time:'18:00', remindDays:0, remindClock:'08:00'});
         Store.save();
         applyTheme();
         const btn = [...document.querySelectorAll('.nav-btn')].find(b => /课程表/.test(b.textContent));

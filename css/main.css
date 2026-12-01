@@ -857,7 +857,7 @@ button {
    ========================================================================== */
 .event-form {
     display: grid;
-    grid-template-columns: minmax(0, 2.2fr) 150px 112px minmax(118px, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) 150px 112px auto;
     gap: 8px;
     align-items: center;
 }
@@ -872,6 +872,85 @@ button {
     height: 38px;
     padding: 0 16px;
     flex: 0 0 auto;
+}
+
+/* 第二行：提醒 = 提前几天 + 那天几点。不用 grid 分摊，
+   因为这一行左边两个控件宽度固定，右边的说明要能自然占满剩下的地方 */
+.event-remind-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+    flex-wrap: wrap;
+}
+
+.event-remind-row .er-label {
+    font-size: 12px;
+    color: var(--ink-3);
+    flex: 0 0 auto;
+}
+
+.event-remind-row .guofeng-select {
+    width: 130px;
+    height: 34px;
+    margin: 0;
+}
+
+.event-remind-row .guofeng-input {
+    width: 104px;
+    height: 34px;
+    margin: 0;
+    font-family: inherit;
+}
+
+.event-remind-row .er-hint {
+    font-size: 12px;
+    color: var(--ink-3);
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.event-remind-row .er-hint.is-bad {
+    color: #c84b31;
+}
+
+/* --- 音律选择 + 播放/暂停 ------------------------------------------------
+   theme.css 里 .sound-row 是纵向排列（select 占 78% 居中），
+   把按钮塞进去会变成竖着第三条。这里用一层 .sound-line 把它俩并排，
+   宽度仍按 78%/260px 来，和原来一样宽，按钮只是从右边借了一点位置 */
+.sound-row .sound-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 78%;
+    max-width: 260px;
+}
+
+/* 三节选择器压过 theme.css 的 .sound-row .guofeng-select（两节），
+   否则 select 仍按 78% 撑满，按钮被挤到下一行 */
+.sound-row .sound-line .guofeng-select {
+    flex: 1 1 auto;
+    width: auto;
+    max-width: none;
+    min-width: 0;
+}
+
+.sound-toggle {
+    flex: 0 0 auto;
+    min-width: 54px;
+    height: 34px;
+    padding: 0 10px;
+    font-size: 12px;
+}
+
+.sound-toggle[disabled] {
+    opacity: 0.42;
+    cursor: not-allowed;
+}
+
+.sound-toggle.is-playing {
+    color: #c84b31;
+    border-color: rgba(200, 75, 49, 0.45);
 }
 
 .ev-tip {
@@ -984,8 +1063,7 @@ button {
 
 /* ==========================================================================
    徽章
-   ========================================================================== */
-.badge-list {
+   ========================================================================== */.badge-list {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;

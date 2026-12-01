@@ -27,6 +27,7 @@
         index: 0,              // 当前播到第几首
         playMode: 'list',      // single 单曲循环 | list 列表循环 | once 顺序播完停 | shuffle 随机
         volume: 0.6,           // 0~1
+        userPaused: false,     // 用户手动按了暂停。true 时专注开始/切模式不再自动出声
         _fade: null,
         _urls: [],             // 所有待释放的 objectURL
         onChange: null,        // 列表/曲目变化时通知界面（自动切歌也要刷新）
@@ -275,15 +276,20 @@
 
         /** 切换环境音。mode: none | rain | local */
         setMode(mode) {
+            const changed = mode !== this.mode;
             this.mode = mode;
+            // 换模式是"我要听这个"的明确表态，把手动暂停解掉。
+            // 不解的话，用户为了接个电话按了暂停，之后再怎么选音律都是哑的
+            if (changed) this.userPaused = false;
             if (mode !== 'rain') this._stopNoise();
             if (mode !== 'local') this._stopLocal();
-            if (mode === 'rain') this._startNoise();
-            if (mode === 'local') this._startLocal();
+            if (mode === 'rain' && !this.userPaused) this._startNoise();
+            if (mode === 'local' && !this.userPaused) this._startLocal();
         },
 
         /** 专注开始时调用。把当前选择的音律放起来 */
         start() {
+            if (this.userPaused) return;      // 手动暂停过的，别偷偷恢复
             if (this.mode === 'rain') this._startNoise();
             else if (this.mode === 'local') this._startLocal();
         },
@@ -292,6 +298,47 @@
         stop() {
             this._stopNoise();
             this._stopLocal();
+            // 一场结束就清掉暂停状态：下一场该正常响。
+            // 不清的话，用户暂停一次，之后每场都是静音，还找不出原因
+            this.userPaused = false;
+        },
+
+        /** 现在是不是正在出声 */
+        get playing() {
+            if (this.mode === 'rain') return !!this.noiseNode;
+            if (this.mode === 'local') {
+                return !!(this.localAudio && this.localAudio.src && !this.localAudio.paused);
+            }
+            return false;
+        },
+
+        /** 有没有东西可放。没有就别让按钮看起来能按 */
+        get canPlay() {
+            if (this.mode === 'rain') return true;
+            return this.mode === 'local' && this.playlist.length > 0;
+        },
+
+        /**
+         * 播放 / 暂停。返回切完之后"应该在放"还是"应该停着"。
+         *
+         * 为什么不直接返回 this.playing：本地音频走的是 0.8 秒淡出，
+         * 调用当下 audio.paused 还是 false，界面会看到"按了暂停但仍显示暂停中"
+         * 而图标不动。界面要的是意图，不是 800 毫秒后的既成事实。
+         */
+        togglePlay() {
+            if (!this.canPlay) return null;
+            const want = !this.playing;
+            this.userPaused = !want;
+            if (want) {
+                if (this.mode === 'rain') this._startNoise();
+                else this._startLocal();
+            } else if (this.mode === 'rain') {
+                this._stopNoise();
+            } else {
+                this._stopLocal();
+            }
+            this._emit();
+            return want;
         },
 
         setVolume(v) {

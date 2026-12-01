@@ -461,6 +461,10 @@ function setupHost() {
     if (h.systemTheme) h.systemTheme().then(onSys).catch(() => { });
     if (h.onSystemTheme) h.onSystemTheme(onSys);
 
+    // 点窗口 × 时主进程拦下关闭，交给页面问一句。不订阅的话窗口就关不上了
+    // （主进程那边已经 preventDefault，等这个回话）
+    if (h.onAskClose) h.onAskClose(() => askCloseChoice());
+
     // 拔电源：一天只提醒一次，不重复喊
     if (h.onBattery) {
         h.onBattery(() => {
@@ -668,6 +672,11 @@ function quitAppNow() {
     window.close();   // 没有主进程（浏览器里预览）时的兜底
 }
 
+/** 只收起窗口。设置页那个「收进托盘」和关闭询问里的主动作都走这里 */
+function hideToTray() {
+    if (window.host && typeof window.host.hide === 'function') window.host.hide();
+}
+
 /** 带着一场没结束的专注退出：先按中断入账，再走 */
 function quitWithRunningSession() {
     if (isFocusing && focusState.sessionId) {
@@ -697,16 +706,15 @@ function askQuitApp() {
 
     showModal('这一场还在计时', `
         <p>已经坐了 <b>${done}</b> 分钟。现在退出，这一场会记为中断${done > 0 ? '，时长照样记进统计' : '，不足 1 分钟不计时长'}。</p>
-        <p style="font-size:13px;color:var(--ink-3);margin-top:10px;">如果只是想让它别挡着，点右上角 × 收进托盘就好，计时不会停。</p>`);
+        <p style="font-size:13px;color:var(--ink-3);margin-top:10px;">如果只是想让它别挡着，选「后台运行」就好，计时不会停。</p>`);
 
     const keep = document.createElement('button');
     keep.className = 'mini-btn';
-    keep.textContent = '收进托盘';
+    keep.textContent = '后台运行';
     keep.onclick = () => {
         closeModal();
-        // window.close() 会走到主进程那个 close 处理器：有托盘就 preventDefault
-        // 再 hide()，没有托盘就真关。所以这一句就是「收进托盘」的正规走法
-        window.close();
+        if (window.host && typeof window.host.hide === 'function') window.host.hide();
+        else window.close();
     };
 
     const go = document.createElement('button');
@@ -715,6 +723,57 @@ function askQuitApp() {
     go.onclick = () => { closeModal(); quitWithRunningSession(); };
 
     modalActions(keep, go);
+}
+
+/**
+ * 点窗口 × 之后的那一问：后台运行，还是退出。
+ *
+ * 为什么要有这一问：点 × 是下意识的动作。原来直接收进托盘，用户会以为
+ * 已经关掉了，下次要用时双击图标又冒出来，看起来像软件关不掉；直接退出
+ * 又会把正在计时的一场掐断。把两条路摆出来，让他自己选一次。
+ *
+ * 主动作是「后台运行」不是「退出」：这个框的出现时机是"他想让窗口消失"，
+ * 多数人点完就去干别的了，退出是少数派。把退出做成大红按钮，等于
+ * 用一个高频手势去触发低频操作。
+ */
+function askCloseChoice() {
+    const running = Boolean(isFocusing && focusState.sessionId);
+    const left = running
+        ? (focusState.paused ? focusState.remainMs : Math.max(0, focusState.deadline - Date.now()))
+        : 0;
+    const done = running ? Math.max(0, Math.floor((focusState.totalMs - left) / 60000)) : 0;
+
+    showModal('退出，还是留在后台？', `
+        <p>点 × 不等于关掉程序。</p>
+        <p style="font-size:13px;color:var(--ink-3);margin-top:8px;line-height:1.9;">
+            选「后台运行」，窗口收进托盘，计时和日程提醒都照常跑；
+            选「退出应用」才是真的关掉，托盘图标也会消失。</p>
+        ${running
+            ? `<p style="font-size:13px;color:var(--ink-3);margin-top:8px;">
+                   这一场${done > 0 ? `已经坐了 <b>${done}</b> 分钟` : '刚开始'}，现在退出会记成中断。</p>`
+            : ''}`);
+
+    const hide = document.createElement('button');
+    hide.className = 'btn-red';
+    hide.textContent = '后台运行';
+    hide.onclick = () => {
+        closeModal();
+        if (window.host && typeof window.host.hide === 'function') window.host.hide();
+    };
+
+    const quit = document.createElement('button');
+    quit.className = 'mini-btn';
+    quit.textContent = running ? '结束并退出' : '退出应用';
+    quit.onclick = () => {
+        closeModal();
+        if (running) quitWithRunningSession();
+        else quitAppNow();
+    };
+
+    const row = modalActions(hide, quit);
+    // 默认那个按钮在这个场景里叫「取消」才说得通：它不关窗口，只是把框收起来
+    const cancel = row && row.querySelector('button:last-child');
+    if (cancel) cancel.textContent = '取消';
 }
 
 /** 从看板的空状态跳到番茄钟。空状态那句「去做一次专注」点了要真的能去 */
@@ -3665,44 +3724,69 @@ function shortDay(dateStr) {
 
 /** 提醒标签。全天事件写死「当天 8:00」，因为它不走提前量 */
 function remindLabel(ev) {
-    const v = Number(ev.remind);
-    if (!Number.isFinite(v) || v < 0) return '不提醒';
-    if (!ev.time) return '当天 8:00';
-    if (v === 0) return '准时';
-    if (v === 1440) return '提前 1 天';
-    if (v >= 60) return '提前 ' + Math.round(v / 60) + ' 小时';
-    return '提前 ' + v + ' 分钟';
+    const days = Number(ev.remindDays);
+    if (!Number.isFinite(days) || days < 0) return '不提醒';
+    const clock = /^\d{2}:\d{2}$/.test(String(ev.remindClock || '')) ? ev.remindClock : '08:00';
+    if (days === 0) return '当天 ' + clock;
+    if (days === 7) return '提前 1 周 ' + clock;
+    if (days === 14) return '提前 2 周 ' + clock;
+    return `提前 ${days} 天 ` + clock;
 }
 
-/**
- * 提醒下拉。有没有填时间，选项不一样：
- * 全天事件给「提前 1 天」是假的——那会变成昨天早上催，那时候他还没开始做
- */
+/** 提醒下拉。选项和有没有填时间无关了——「提前几天」是日历上的事，
+ *  和截止时刻几点没关系。这也是改版的一个好处：不用再因为改时间重刷选项 */
 function fillEventRemindOptions() {
     const sel = document.getElementById('ev-remind');
     if (!sel) return;
-    const hasTime = !!(document.getElementById('ev-time') || {}).value;
     const keep = sel.value;
-    const list = hasTime ? Store.REMIND_CHOICES : Store.REMIND_CHOICES.filter((o) => o.v <= 0);
-    sel.innerHTML = list.map((o) => {
-        const label = o.v === 0 && !hasTime ? '当天 8:00 提醒' : o.label;
-        return `<option value="${o.v}">${label}</option>`;
-    }).join('');
-    // 默认给"到点提醒"，不给"不提醒"：加一件事却收不到任何回响，
-    // 等于把提醒功能做成了摆设。要关的人自己会选第一个
-    if (list.some((o) => String(o.v) === String(keep))) sel.value = keep;
+    sel.innerHTML = Store.REMIND_DAY_CHOICES
+        .map((o) => `<option value="${o.v}">${o.label}</option>`)
+        .join('');
+    // 默认给"当天"：加一件事却收不到任何回响，等于把提醒做成了摆设
+    if (Store.REMIND_DAY_CHOICES.some((o) => String(o.v) === String(keep))) sel.value = keep;
     else sel.value = '0';
 }
 
+/**
+ * 提醒设置改动后的即时回显：说清楚"到底什么时候响"。
+ * 提醒时刻晚于截止时刻这种设了等于没设的，必须当场说出来——
+ * 等到那天没响才发现，就晚了
+ */
+function onEventRemindTimeChange() {
+    const hint = document.getElementById('ev-remind-hint');
+    const tip = document.getElementById('ev-tip');
+    if (!hint) return;
+
+    const days = Number((document.getElementById('ev-remind') || {}).value);
+    const clock = (document.getElementById('ev-remind-clock') || {}).value || '08:00';
+    const dueT = (document.getElementById('ev-time') || {}).value || '';
+
+    if (!Number.isFinite(days) || days < 0) {
+        hint.textContent = '不会提醒。列表里仍然能看到它。';
+        hint.classList.remove('is-bad');
+        return;
+    }
+
+    const when = days === 0
+        ? `当天 ${clock}`
+        : `${days === 7 ? '提前 1 周' : days === 14 ? '提前 2 周' : `提前 ${days} 天`} ${clock}`;
+    const bad = days === 0 && dueT && clock >= dueT;
+    hint.textContent = bad
+        ? `${when} 提醒，但已经不早于截止 ${dueT} 了，到点会跳过。`
+        : `${when} 提醒。`;
+    hint.classList.toggle('is-bad', !!bad);
+    if (tip && tip.classList.contains('is-bad')) tip.classList.remove('is-bad');
+}
+
 function onEventTimeChange() {
-    fillEventRemindOptions();
     const tip = document.getElementById('ev-tip');
     const time = (document.getElementById('ev-time') || {}).value;
     if (tip && !tip.classList.contains('is-bad')) {
         tip.textContent = time
-            ? '到 ' + time + ' 会提醒一次。想提前多久，右边那格自己选。'
-            : '不填时间就是全天——当天早上 8:00 提一次，截止算到 23:59。';
+            ? `截止 ${time}。提醒按上面那两格来，默认当天 08:00。`
+            : '不填时间就是全天，截止算到 23:59。提醒按上面那两格来。';
     }
+    onEventRemindTimeChange();
 }
 
 function onEventRemindToggle(el) {
@@ -3716,8 +3800,11 @@ function initEventForm() {
     const date = document.getElementById('ev-date');
     if (date && !date.value) date.value = Store.todayKey();
     fillEventRemindOptions();
+    const clock = document.getElementById('ev-remind-clock');
+    if (clock && !clock.value) clock.value = Store.DEFAULT_REMIND_CLOCK || '08:00';
     const on = document.getElementById('ev-remind-on');
     if (on) on.checked = Store.settings.eventRemind !== false;
+    onEventRemindTimeChange();
     // 回车就加，和任务输入框一个手感
     const title = document.getElementById('ev-title');
     if (title) {
@@ -3752,15 +3839,26 @@ function addEventFromForm() {
         title: title.value,
         date: date.value,
         time: time ? time.value : '',
-        remind: remind ? remind.value : 0,
+        remindDays: remind ? remind.value : 0,
+        remindClock: (document.getElementById('ev-remind-clock') || {}).value || '08:00',
     });
     if (!ev) {
         say('日期读不出来，检查一下是不是 2026-12-03 这种格式。', true);
         return;
     }
 
+    // 提醒晚于截止这种"设了等于没设"，写进去之后把话说明白，
+    // 但不要拦住——用户可能就是想先把事记下来，回头再调
+    const warn = Store.checkRemind(ev);
+
     title.value = '';
-    say('已加入：' + shortDay(ev.date) + (ev.time ? ' ' + ev.time : ' 全天') + '。到点会提醒你。');
+    const when = shortDay(ev.date) + (ev.time ? ' ' + ev.time : ' 全天');
+    const at = Store.eventRemindAt(ev);
+    say(warn
+        ? `已加入：${when}。${warn}`
+        : `已加入：${when}。${at ? remindLabel(ev) + ' 提醒你。' : '未开提醒。'}`,
+    !!warn);
+    onEventRemindTimeChange();
     renderEvents();
     renderDailyBrief();
 }
@@ -5483,14 +5581,25 @@ function onSoundModeChange(sel) {
     Store.settings.soundMode = mode;
     Store.save();
 
-    syncSoundControls();
-
-    if (!window.Sound) return;
+    if (!window.Sound) { syncSoundControls(); return; }
     Sound.setVolume(Store.settings.soundVolume == null ? 0.6 : Store.settings.soundVolume);
 
     // 只在专注中才真的出声。不在专注时切换只记设置，避免笔记本突然响起
-    if (!isFocusing) return;
-    Sound.setMode(mode);
+    if (isFocusing) Sound.setMode(mode);
+    // 顺序很重要：先 setMode 再刷新，否则按钮上的播放/暂停还是切换前那句
+    syncSoundControls();
+}
+
+/** 播放 / 暂停当前音律 */
+function toggleMusic() {
+    if (!window.Sound) return;
+    const want = Sound.togglePlay();
+    if (want === null) {
+        speak('还没有可放的东西。选「听雨」，或者导入几首本地音频。');
+        return;
+    }
+    syncSoundControls();
+    speak(want ? '播放。' : '已暂停。');
 }
 
 /** 音律区的显隐：只有选「本地音频」才露出选文件和播放方式 */
@@ -5505,6 +5614,17 @@ function syncSoundControls() {
 
     const sel = document.getElementById('sound-play-mode');
     if (sel) sel.value = Store.settings.soundPlayMode || 'list';
+
+    // 播放/暂停按钮：没东西可放时置灰，别让人按了没反应还以为是坏的
+    const tgl = document.getElementById('music-toggle');
+    if (tgl) {
+        const can = window.Sound ? Sound.canPlay : false;
+        const on = window.Sound ? Sound.playing : false;
+        tgl.disabled = !can;
+        tgl.textContent = on ? '暂停' : '播放';
+        tgl.classList.toggle('is-playing', on);
+        tgl.title = on ? '暂停当前音律' : '播放当前音律';
+    }
 
     const count = window.Sound ? Sound.count : 0;
     const name = document.getElementById('file-name');

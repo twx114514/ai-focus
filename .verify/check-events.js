@@ -51,10 +51,11 @@ app.whenReady().then(async () => {
     // ---- 1. 写入与校验 ----
     const add = await js(`(function(){
         Store.data.events.length = 0;
-        const a = Store.addEvent({ title: '  交电路实验报告  ', date: '2026-12-03', time: '18:00', remind: 60 });
+        const a = Store.addEvent({ title: '  交电路实验报告  ', date: '2026-12-03', time: '18:00', remindDays: 1, remindClock: '20:00' });
         const b = Store.addEvent({ title: '', date: '2026-12-03' });
         const c = Store.addEvent({ title: '坏日期', date: '2026/12/03' });
         const d = Store.addEvent({ title: 'x'.repeat(100), date: '2026-12-03', time: '9:0' });
+        const e = Store.addEvent({ title: '没写提醒字段', date: '2026-12-04' });
         return {
             n: Store.events().length,
             title: a && a.title,
@@ -63,6 +64,11 @@ app.whenReady().then(async () => {
             badTime: d && d.time,
             done: a && a.done,
             fired: a && a.firedAt,
+            days: a && a.remindDays,
+            clock: a && a.remindClock,
+            dDays: e && e.remindDays,
+            dClock: e && e.remindClock,
+            dClockBad: d && !/^\\d{2}:\\d{2}$/.test(String(d.remindClock)),
         };
     })()`);
     ok('标题去掉首尾空格', add.title === '交电路实验报告', add.title);
@@ -71,26 +77,84 @@ app.whenReady().then(async () => {
     ok('标题截到 60 字', add.longLen === 60, add.longLen);
     ok('时间格式不对存空串（按全天算）', add.badTime === '', JSON.stringify(add.badTime));
     ok('新事件默认未完成、没提醒过', add.done === false && add.fired === null);
-    ok('只写进两条合法记录', add.n === 2, add.n);
+    ok('只写进三条合法记录', add.n === 3, add.n);
+    ok('提前天数与提醒时刻原样存下', add.days === 1 && add.clock === '20:00', `${add.days}/${add.clock}`);
+    ok('不写提醒设置时默认「当天 08:00」', add.dDays === 0 && add.dClock === '08:00', `${add.dDays}/${add.dClock}`);
+    ok('提醒时刻格式不对退回 08:00', add.dClockBad === false);
 
     // ---- 2. 截止时刻 / 提醒时刻 ----
     const times = await js(`(function(){
-        const e1 = { date: '2026-12-03', time: '18:00', remind: 60 };
-        const e2 = { date: '2026-12-03', time: '', remind: 1440 };
-        const e3 = { date: '2026-12-03', time: '18:00', remind: -1 };
         const f = (d) => d ? d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0')
             + ' ' + String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0') : null;
+        // 提前一天、晚上 8 点：跨到前一天，钟点不受截止时间影响
+        const e1 = { date: '2026-12-03', time: '18:00', remindDays: 1, remindClock: '20:00' };
+        const e2 = { date: '2026-12-03', time: '', remindDays: 0, remindClock: '08:00' };
+        const e3 = { date: '2026-12-03', time: '18:00', remindDays: -1, remindClock: '08:00' };
+        // 跨月/跨年：12-01 提前 1 天 = 11-30，1-1 提前 1 天 = 12-31
+        const e4 = { date: '2027-01-01', time: '09:00', remindDays: 1, remindClock: '21:30' };
+        const e5 = { date: '2026-12-01', time: '', remindDays: 3, remindClock: '07:15' };
         return {
             due1: f(Store.eventDue(e1)), rem1: f(Store.eventRemindAt(e1)),
             due2: f(Store.eventDue(e2)), rem2: f(Store.eventRemindAt(e2)),
             rem3: Store.eventRemindAt(e3),
+            rem4: f(Store.eventRemindAt(e4)),
+            rem5: f(Store.eventRemindAt(e5)),
         };
     })()`);
     ok('填了时间：截止就是那一刻', times.due1 === '2026-12-03 18:00', times.due1);
-    ok('提前 1 小时提醒 = 17:00', times.rem1 === '2026-12-03 17:00', times.rem1);
+    ok('提前 1 天 20:00 → 前一天 20:00', times.rem1 === '2026-12-02 20:00', times.rem1);
     ok('只填日期：截止算到 23:59', times.due2 === '2026-12-03 23:59', times.due2);
-    ok('全天事件固定在当天 08:00，不吃提前量', times.rem2 === '2026-12-03 08:00', times.rem2);
+    ok('全天事件按选的 08:00 提醒', times.rem2 === '2026-12-03 08:00', times.rem2);
     ok('选「不提醒」就没有提醒时刻', times.rem3 === null);
+    ok('跨年也对：1-1 提前 1 天 = 12-31 21:30', times.rem4 === '2026-12-31 21:30', times.rem4);
+    ok('提前 3 天跨月：12-1 → 11-28 07:15', times.rem5 === '2026-11-28 07:15', times.rem5);
+
+    // ---- 2b. 提醒时刻晚于截止：设了等于没设，要能查出来 ----
+    const chk = await js(`(function(){
+        return {
+            late: Store.checkRemind({ date: '2026-12-03', time: '18:00', remindDays: 0, remindClock: '18:00' }),
+            after: Store.checkRemind({ date: '2026-12-03', time: '18:00', remindDays: 0, remindClock: '20:00' }),
+            before: Store.checkRemind({ date: '2026-12-03', time: '18:00', remindDays: 0, remindClock: '07:00' }),
+            prevDay: Store.checkRemind({ date: '2026-12-03', time: '18:00', remindDays: 1, remindClock: '23:00' }),
+            off: Store.checkRemind({ date: '2026-12-03', time: '18:00', remindDays: -1, remindClock: '20:00' }),
+        };
+    })()`);
+    ok('提醒时刻等于截止时刻：算作无效', typeof chk.late === 'string' && /不早于/.test(chk.late), chk.late);
+    ok('提醒时刻晚于截止：算作无效', typeof chk.after === 'string', chk.after);
+    ok('提前提醒：不判（怎么设都到得了）', chk.before === null && chk.prevDay === null);
+    ok('关掉提醒：不报错', chk.off === null);
+
+    // ---- 2c. 旧数据迁移：remind 分钟 → 天 + 钟点 ----
+    const mig = await js(`(function(){
+        Store.data.events.length = 0;
+        Store.data.events.push(
+            { id: 'm1', title: '提前一小时', date: '2026-12-03', time: '18:00', remind: 60, done: false },
+            { id: 'm2', title: '提前一天', date: '2026-12-03', time: '18:00', remind: 1440, done: false },
+            { id: 'm3', title: '全天事件', date: '2026-12-03', time: '', remind: 0, done: false },
+            { id: 'm4', title: '不提醒', date: '2026-12-03', time: '18:00', remind: -1, done: false }
+        );
+        const list = Store.events().map(e => ({ id: e.id, days: e.remindDays, clock: e.remindClock, hasOld: 'remind' in e }));
+        const at1 = Store.eventRemindAt(list && Store.events().find(x => x.id === 'm1'));
+        const p = (n) => String(n).padStart(2,'0');
+        return {
+            list,
+            at1: at1 ? p(at1.getHours()) + ':' + p(at1.getMinutes()) : null,
+            at1date: at1 ? at1.getDate() : null,
+        };
+    })()`);
+    const mg = (mig.list || []).reduce((a, x) => { a[x.id] = x; return a; }, {});
+    ok('旧「提前 1 小时」→ 当天 17:00',
+        mg.m1 && mg.m1.days === 0 && mg.m1.clock === '17:00', JSON.stringify(mg.m1));
+    ok('旧「提前 1 天」→ 提前 1 天 18:00',
+        mg.m2 && mg.m2.days === 1 && mg.m2.clock === '18:00', JSON.stringify(mg.m2));
+    ok('旧全天事件 → 当天 08:00',
+        mg.m3 && mg.m3.days === 0 && mg.m3.clock === '08:00', JSON.stringify(mg.m3));
+    ok('旧「不提醒」→ -1',
+        mg.m4 && mg.m4.days === -1, JSON.stringify(mg.m4));
+    ok('迁移后旧字段被删掉（不会两套并存）',
+        mig.list.every(x => x.hasOld === false), JSON.stringify(mig.list.map(x => x.hasOld)));
+    ok('迁移后的提醒时刻与旧算法一致（仍是 17:00 那天）',
+        mig.at1 === '17:00' && mig.at1date === 3, `${mig.at1} / 日 ${mig.at1date}`);
 
     // ---- 3. 分组与标题计数 ----
     const groups = await js(`(function(){
@@ -98,11 +162,11 @@ app.whenReady().then(async () => {
         const k = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return Store.dayKey(d); };
         // 「今天」那条用全天：写死一个具体时刻的话，晚上跑这个脚本时
         // 那个时刻早就过去了，会落到「已过期」组——测试就变成看运气
-        Store.addEvent({ title: '昨天该还的书', date: k(-1), time: '18:00', remind: 0 });
-        Store.addEvent({ title: '今天要交的报告', date: k(0), time: '', remind: 0 });
-        Store.addEvent({ title: '明天开会', date: k(1), time: '10:00', remind: 0 });
-        Store.addEvent({ title: '下周的事', date: k(7), time: '', remind: 0 });
-        Store.addEvent({ title: '早就做完的事', date: k(0), time: '08:00', remind: 0 });
+        Store.addEvent({ title: '昨天该还的书', date: k(-1), time: '18:00', remindDays: 0 });
+        Store.addEvent({ title: '今天要交的报告', date: k(0), time: '', remindDays: 0 });
+        Store.addEvent({ title: '明天开会', date: k(1), time: '10:00', remindDays: 0 });
+        Store.addEvent({ title: '下周的事', date: k(7), time: '', remindDays: 0 });
+        Store.addEvent({ title: '早就做完的事', date: k(0), time: '08:00', remindDays: 0 });
         const doneOne = Store.events().find(e => e.title === '早就做完的事');
         Store.updateEvent(doneOne.id, { done: true });
 
@@ -146,14 +210,21 @@ app.whenReady().then(async () => {
     ok('勾掉后那行变成完成态', /is-done/.test(afterDone.cls) && !/is-late/.test(afterDone.cls), afterDone.cls);
 
     // ---- 5. 到点提醒：触发一次，窗口外不补发 ----
+    // 「刚到点」用当前时分构造：提醒时刻就是现在，恒在 10 分钟窗口内。
+    // 不用"现在减 2 分钟"——凌晨 0 点前跑，那样算出来是昨天 23:5x，
+    // 存到今天的日期上就变成晚上 11 点，永远不触发，测试结果看跑的时间
     const fire = await js(`(function(){
         Store.data.events.length = 0;
-        const hm = (msAgo) => {
-            const d = new Date(Date.now() - msAgo);
-            return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
-        };
-        const inWindow = Store.addEvent({ title: '刚过点 2 分钟', date: Store.todayKey(), time: hm(2*60000), remind: 0 });
-        const tooOld = Store.addEvent({ title: '过点 40 分钟', date: Store.todayKey(), time: hm(40*60000), remind: 0 });
+        const d = new Date();
+        const nowHM = String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+        const y = new Date(); y.setDate(y.getDate() - 1);
+
+        const inWindow = Store.addEvent({
+            title: '刚好到点', date: Store.todayKey(), time: '', remindDays: 0, remindClock: nowHM,
+        });
+        const tooOld = Store.addEvent({
+            title: '昨天的事了', date: Store.dayKey(y), time: '', remindDays: 0, remindClock: '08:00',
+        });
 
         let toastBefore = document.querySelectorAll('.event-toast').length;
         checkEventReminders();
@@ -163,7 +234,7 @@ app.whenReady().then(async () => {
 
         const a = Store.events().find(e => e.id === inWindow.id);
         const b = Store.events().find(e => e.id === tooOld.id);
-        return { toastBefore, after1, after2, aFired: !!a.firedAt, bFired: !!b.firedAt };
+        return { toastBefore, after1, after2, aFired: !!a.firedAt, bFired: !!b.firedAt, nowHM };
     })()`);
     ok('到点（10 分钟内）会提醒一次', fire.after1 === fire.toastBefore + 1, `${fire.toastBefore}→${fire.after1}`);
     ok('同一条不会重复提醒（30 秒心跳反复调也安全）', fire.after2 === fire.after1, `${fire.after1}→${fire.after2}`);
@@ -176,7 +247,7 @@ app.whenReady().then(async () => {
         Store.data.events.length = 0;
         const d = new Date(Date.now() - 60000);
         const hm = String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
-        Store.addEvent({ title: '关掉开关也不该响', date: Store.todayKey(), time: hm, remind: 0 });
+        Store.addEvent({ title: '关掉开关也不该响', date: Store.todayKey(), time: hm, remindDays: 0 });
         const before = document.querySelectorAll('.event-toast').length;
         checkEventReminders();
         const after = document.querySelectorAll('.event-toast').length;
@@ -188,7 +259,7 @@ app.whenReady().then(async () => {
     // ---- 7. 改时间后重新计算提醒 ----
     const refire = await js(`(function(){
         Store.data.events.length = 0;
-        const e = Store.addEvent({ title: '改期的事', date: Store.todayKey(), time: '10:00', remind: 60 });
+        const e = Store.addEvent({ title: '改期的事', date: Store.todayKey(), time: '10:00', remindDays: 0, remindClock: '08:00' });
         Store.updateEvent(e.id, { firedAt: '2026-1-1' });
         Store.updateEvent(e.id, { time: '11:00' });
         const now = Store.events().find(x => x.id === e.id);

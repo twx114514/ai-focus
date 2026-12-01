@@ -1091,6 +1091,24 @@ ipcMain.handle('host:quit', () => {
     return { ok: true };
 });
 
+/**
+ * 只把窗口收起来，不退出。
+ *
+ * 点 × 之后弹出的那个选择框里，「后台运行」走这里。
+ * 不能靠页面里 window.close() 来实现：那条路会再回到 close 事件，
+ * 又弹一次选择框——用户点一次「后台运行」，窗口没动，框又出来了。
+ */
+ipcMain.handle('host:hide', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return { ok: false };
+    try {
+        mainWindow.hide();
+        hintTrayOnce();
+        return { ok: true };
+    } catch (e) {
+        return { ok: false, message: String((e && e.message) || e) };
+    }
+});
+
 // 任务栏闪烁。
 //
 // 为什么必须走主进程：页面里没有任何 API 能让任务栏按钮闪。而这条通道是
@@ -1171,15 +1189,26 @@ function createWindow() {
     // 计时没了、分心采样停了、系统也不知道他还在不在。而「点 × 只是想让它
     // 别挡着我」是最常见的动作，不是「我不想再用了」。
     //
-    // 真退出走托盘菜单的「退出」，那里会把 isQuitting 置真放行。
+    // 2026-12-01 改成「点 × 先问一句」：用户点叉的手势是下意识的，
+    // 直接收进托盘会让他以为关掉了（下次双击图标又冒出来，像 bug），
+    // 直接退出又可能把正在计时的专注掐断。问一次，两条路都摆出来。
+    //
+    // 真退出走页面里选「退出应用」（host:quit → isQuitting=true）或托盘菜单，
+    // 那两条路都会把 isQuitting 置真，这里的拦截随之让行。
     win.on('close', (e) => {
         if (isQuitting) return;
         // 托盘没建起来（图标缺失、系统拒绝）就不能藏：藏了就再也叫不出来，
         // 进程变成一个占着内存、用户杀不掉的僵尸。这种情况下按正常关闭处理
         if (!tray) { isQuitting = true; return; }
         e.preventDefault();
-        win.hide();
-        hintTrayOnce();
+        try {
+            // 页面崩了就别指望它弹框，直接按「后台运行」处理——总比卡着关不掉好
+            if (win.webContents.isDestroyed()) { win.hide(); hintTrayOnce(); return; }
+            win.webContents.send('host:ask-close');
+        } catch (err) {
+            win.hide();
+            hintTrayOnce();
+        }
     });
 
     // 窗口拿到焦点就把闪烁停掉。Windows 自己也会在获得焦点时停，

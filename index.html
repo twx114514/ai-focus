@@ -48,11 +48,6 @@
         <button class="nav-btn nav-btn-gear" onclick="switchTab('tab-settings', this)">
             <span class="nav-gear">⚙</span>设置
         </button>
-        <!-- 彻底退出。点 × 是收进托盘（正在专注时不该被误杀），
-             但「我要关掉它」不该只藏在托盘图标的右键菜单里 -->
-        <button class="nav-btn nav-btn-quit" onclick="askQuitApp()" title="关掉应用本身（点 × 只是收进托盘）">
-            <span class="nav-gear">×</span>退出应用
-        </button>
         <div class="status-bar">
             <div id="status-ai">状态：就绪</div>
             <div id="status-data">数据：本地存储</div>
@@ -117,11 +112,17 @@
 
                     <!-- 环境音律（第 20 项）：入定时自动放，结束淡出 -->
                     <div class="sound-row">
-                        <select id="sound-select" class="guofeng-select" onchange="onSoundModeChange(this)">
-                            <option value="none">万籁俱寂</option>
-                            <option value="rain">听雨（白噪音）</option>
-                            <option value="local">导入本地音频</option>
-                        </select>
+                        <div class="sound-line">
+                            <select id="sound-select" class="guofeng-select" onchange="onSoundModeChange(this)">
+                                <option value="none">万籁俱寂</option>
+                                <option value="rain">听雨（白噪音）</option>
+                                <option value="local">导入本地音频</option>
+                            </select>
+                            <!-- 播放 / 暂停。管的是"当前这个音律"：选雨声暂停雨声，
+                                 选本地音频暂停那首歌。专注中想接个电话，不用翻设置 -->
+                            <button class="mini-btn sound-toggle" id="music-toggle"
+                                    onclick="toggleMusic()" title="播放 / 暂停当前音律">暂停</button>
+                        </div>
                         <label class="upload-label" id="upload-label" style="display:none;">
                             <span id="file-name">点击选择音频（可多选）</span>
                             <input type="file" id="audio-upload" accept="audio/*" multiple onchange="onAudioFileChange(this)">
@@ -858,8 +859,12 @@
 
                 <p class="card-sub" style="margin-top:16px;">退出</p>
                 <div class="btn-group">
-                    <button class="mini-btn btn-quit-app" onclick="askQuitApp()">彻底退出应用</button>
+                    <button class="mini-btn btn-quit-app" onclick="askQuitApp()">退出应用</button>
+                    <button class="mini-btn" onclick="hideToTray()">收进托盘</button>
                 </div>
+                <p class="paper-hint flat" style="margin-top:6px;">
+                    点窗口右上角的 × 也会问一次。收进托盘后程序仍在跑，日程提醒和计时都不停。
+                </p>
                 <p class="paper-hint flat" style="margin-top:6px;">
                     点窗口右上角的 × 只是收进托盘（计时不停，托盘图标点一下能叫回来）。
                     要真的关掉就用这里，或者托盘菜单里的「退出」。
@@ -899,16 +904,25 @@
                 <h3>日程与截止 <span id="event-count"></span></h3>
                 <p style="font-size:12px;color:var(--ink-3);line-height:1.9;margin-bottom:12px;">
                     课表管每周重复的课，这里管一次性的事：交作业、报名截止、约人、还书。
-                    <b>填了时间</b>就按时间提醒；<b>只填日期</b>，当天早上 8:00 提一次。
-                </p>
+                    <b>填了时间</b>就是截止时刻；<b>只填日期</b>按全天算，截止到 23:59。
+                    什么时候提醒由下面两格定：提前几天、那天几点。</p>
 
                 <div class="event-form">
                     <input type="text" id="ev-title" class="guofeng-input"
                            placeholder="要做什么，比如：交电路实验报告" maxlength="60">
                     <input type="date" id="ev-date" class="guofeng-input">
                     <input type="time" id="ev-time" class="guofeng-input" onchange="onEventTimeChange()">
-                    <select id="ev-remind" class="guofeng-select"></select>
                     <button onclick="addEventFromForm()">加入日程</button>
+                </div>
+                <!-- 提醒拆成「提前几天」+「那天几点」两格。
+                     原来只有一个「提前 1 小时」这种下拉，整天事件还被写死 8:00，
+                     「提前一周的晚上八点提醒我」这种最普通的诉求表达不出来 -->
+                <div class="event-remind-row">
+                    <span class="er-label">提醒</span>
+                    <select id="ev-remind" class="guofeng-select" onchange="onEventRemindTimeChange()"></select>
+                    <input type="time" id="ev-remind-clock" class="guofeng-input"
+                           value="08:00" onchange="onEventRemindTimeChange()">
+                    <span class="er-hint" id="ev-remind-hint"></span>
                 </div>
                 <p id="ev-tip" class="ev-tip"></p>
 

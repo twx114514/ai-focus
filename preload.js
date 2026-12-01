@@ -188,6 +188,21 @@ contextBridge.exposeInMainWorld('host', {
      */
     quit: () => ipcRenderer.invoke('host:quit'),
 
+    /** 只收起窗口，不退出。点 × 时选「后台运行」走这条 */
+    hide: () => ipcRenderer.invoke('host:hide'),
+
+    /**
+     * 订阅「用户点了窗口 ×」。
+     *
+     * 主进程拦下了真正的关闭，让页面来决定：后台运行还是退出。
+     * 返回取消订阅函数，页面卸载时调用
+     */
+    onAskClose: (cb) => {
+        const handler = () => cb();
+        ipcRenderer.on('host:ask-close', handler);
+        return () => ipcRenderer.removeListener('host:ask-close', handler);
+    },
+
     /** 系统当前是不是深色 */
     systemTheme: () => ipcRenderer.invoke('host:system-theme'),
 

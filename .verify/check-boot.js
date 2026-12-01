@@ -60,9 +60,10 @@ setTimeout(async () => {
                 url: location.pathname.split('/').pop(),
                 // 第 21 轮：设置从「四 · 自我管理」里搬出来，成了第 6 个入口。
                 // 它不是模块，是应用配置，所以单独数一下
-                // 2026-11-30：又多了「退出应用」，同样不是模块。两个都排除，
-                // 这个断言问的是「五个模块在不在」，不是「onclick 有几个」
-                navs: document.querySelectorAll('.nav-btn:not(.nav-btn-gear):not(.nav-btn-quit)').length,
+                // 2026-12-01：侧栏那个「退出应用」撤了——它常驻在最显眼的位置，
+                // 而正常人的退出动作是点 ×。现在点 × 会问「后台运行还是退出」，
+                // 不需要再摆一个按钮
+                navs: document.querySelectorAll('.nav-btn:not(.nav-btn-gear)').length,
                 hasGear: !!document.querySelector('.nav-btn-gear'),
                 hasQuit: !!document.querySelector('.nav-btn-quit'),
                 styleOpts: sel ? Array.from(sel.options).map(o => o.value) : null,
@@ -76,7 +77,7 @@ setTimeout(async () => {
         ok('index.html 真的加载了', page.url === 'index.html', page.url);
         ok('五个模块页都在', page.navs === 5, page.navs + ' 个');
         ok('侧栏另有一个齿轮「设置」入口（不算模块）', page.hasGear === true);
-        ok('侧栏另有「退出应用」（不算模块）', page.hasQuit === true);
+        ok('侧栏不再有常驻的「退出应用」（改由点 × 时询问）', page.hasQuit === false);
         ok('风格下拉渲染出 5 档', Array.isArray(page.styleOpts) && page.styleOpts.length === 5,
             JSON.stringify(page.styleOpts));
         ok('promptLib 桥接口已消失', page.hasPromptLib === false);
