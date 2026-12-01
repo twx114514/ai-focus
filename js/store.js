@@ -41,6 +41,9 @@
             // 课是周期性重复的，日程是单点的，合成一张表两边都算不清
             events: [],
             settings: {
+                // 界面语言。只有 zh-CN / en-US 两份；存的是 id 不是名字，
+                // 名字会随翻译变，id 不会
+                lang: 'zh-CN',
                 focusMin: 25,
                 breakMin: 5,
                 dailyGoalMin: 120,
@@ -1102,7 +1105,10 @@
         // 提醒晚于截止，等于没提醒。同一天的才需要判；提前几天的提醒
         // 本来就在截止之前，怎么设都到得了
         if (days === 0 && ev.time && /^\d{2}:\d{2}$/.test(clock) && clock >= ev.time) {
-            return `提醒时刻 ${clock} 不早于截止时间 ${ev.time}，到点提醒会被跳过。`;
+            const raw = `提醒时刻 ${clock} 不早于截止时间 ${ev.time}，到点提醒会被跳过。`;
+            return window.I18N
+                ? I18N.t('提醒时刻 {clock} 不早于截止时间 {time}，到点提醒会被跳过。', { clock, time: ev.time })
+                : raw;
         }
         return null;
     }

@@ -845,6 +845,20 @@
                 </label>
                 <p id="hotkey-hint" class="paper-hint" style="margin-top:8px;"></p>
 
+                <!-- 界面语言。切换会整页重载：界面上几十处在闭包里存了文案、
+                     还有正在跑的计时器，原地重画迟早漏一处 -->
+                <p class="card-sub" style="margin-top:14px;">界面语言 / Language</p>
+                <div class="btn-group" style="margin-top:6px;">
+                    <select id="set-lang" class="guofeng-select" onchange="onLangChange(this)"
+                            style="margin:0;height:34px;min-width:160px;">
+                        <option value="zh-CN">简体中文</option>
+                        <option value="en-US">English</option>
+                    </select>
+                </div>
+                <p class="paper-hint flat" style="margin-top:6px;" id="lang-hint">
+                    切换后整个界面会重新加载一次。数据、记录都不受影响。
+                </p>
+
                 <!-- 数据在哪、版本多少。交付给别人时这两句是必须能答上来的，
                      而且路径会随用户名变，不能写死 -->
                 <p class="card-sub" style="margin-top:14px;">版本与数据</p>
@@ -864,10 +878,6 @@
                 </div>
                 <p class="paper-hint flat" style="margin-top:6px;">
                     点窗口右上角的 × 也会问一次。收进托盘后程序仍在跑，日程提醒和计时都不停。
-                </p>
-                <p class="paper-hint flat" style="margin-top:6px;">
-                    点窗口右上角的 × 只是收进托盘（计时不停，托盘图标点一下能叫回来）。
-                    要真的关掉就用这里，或者托盘菜单里的「退出」。
                 </p>
             </div>
         </div>
@@ -1128,6 +1138,10 @@
 
     <script src="js/ai-client.js"></script>
     <script src="js/store.js"></script>
+    <!-- 语言包先于 i18n.js 加载：i18n 在文件顶层就取 window.I18N_EN，
+         反过来加载会拿到空字典，界面上永远翻不出来 -->
+    <script src="js/lang/en-US.js"></script>
+    <script src="js/i18n.js"></script>
     <script src="js/apprules.js"></script>
     <script src="js/ics.js"></script>
     <script src="js/ttparse.js"></script>

@@ -92,9 +92,8 @@ app.whenReady().then(async () => {
         return {
             count: btns.length,
             gearText: gear ? gear.innerText.replace(/\\s+/g, '') : '',
-            // 设置原来是最末一个；2026-11-30 起它后面多了一个「退出应用」。
-            // 断言改成「设置之后只剩退出」，而不是「设置必须最后」——
-            // 后者在这轮加退出入口之后就成了假失败
+            // 2026-12-01 起侧栏那个常驻的「退出应用」撤了（改由点 × 时询问），
+            // 设置重新变成最后一个。这条断言跟着改回「设置之后没有别的项」
             gearAt: gear ? btns.indexOf(gear) : -1,
             afterGear: gear ? btns.slice(btns.indexOf(gear) + 1)
                 .map((b) => b.innerText.replace(/\\s+/g, '')) : [],
@@ -104,8 +103,8 @@ app.whenReady().then(async () => {
                 && !b.classList.contains('nav-btn-quit')).map((b) => b.innerText.trim()),
         };
     })()`);
-    ok('侧栏有「设置」入口，且它之后只有「退出应用」',
-        /设置/.test(nav.gearText) && nav.afterGear.length === 1 && /退出应用/.test(nav.afterGear[0]),
+    ok('侧栏有「设置」入口，且它是最后一个（退出改由点 × 询问）',
+        /设置/.test(nav.gearText) && nav.afterGear.length === 0,
         nav.gearText + ' → ' + nav.afterGear.join(','));
     ok('设置和五个模块之间有一条分隔线', nav.sepBefore);
     ok('五个模块的编号没被打乱', nav.moduleTitles.length === 5

@@ -191,6 +191,9 @@ contextBridge.exposeInMainWorld('host', {
     /** 只收起窗口，不退出。点 × 时选「后台运行」走这条 */
     hide: () => ipcRenderer.invoke('host:hide'),
 
+    /** 把界面语言告诉主进程：托盘菜单要跟着换文案 */
+    setLang: (lang) => ipcRenderer.invoke('host:set-lang', String(lang || 'zh-CN')),
+
     /**
      * 订阅「用户点了窗口 ×」。
      *

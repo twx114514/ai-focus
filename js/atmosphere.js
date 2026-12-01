@@ -597,7 +597,15 @@
             if (!el) return;
             el.setAttribute('data-phase', this.phase.key);
             const badge = document.getElementById('phase-badge');
-            if (badge) badge.textContent = this.phase.label + ' · ' + this.phase.poem;
+            if (badge) {
+                // 分片写，不写成一句 "深夜 · 一灯如豆"：
+                // 整句进字典要维护 4×4 种组合，分片只要 8 条，
+                // 而且切语言时 apply 能按 data-i18n 逐片重翻
+                const T = (x) => (window.I18N ? I18N.t(x) : x);
+                badge.innerHTML = `<span data-i18n="${this.phase.label}">${T(this.phase.label)}</span>`
+                    + ' · '
+                    + `<span data-i18n="${this.phase.poem}">${T(this.phase.poem)}</span>`;
+            }
             if (!silent && this._onPhaseChange) this._onPhaseChange(this.phase);
         },
 

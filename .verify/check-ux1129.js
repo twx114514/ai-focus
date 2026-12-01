@@ -180,18 +180,20 @@ app.whenReady().then(async () => {
 
     // ------------------------------------------------------------------
     // 五、彻底退出
+    // 侧栏的退出入口已撤：点 × 会问一次（后台运行 / 退出），再把「退出」常驻在
+    // 侧栏等于给了一个绕过询问的快捷方式，且侧栏是高频点击区，误触代价太大。
     // ------------------------------------------------------------------
     const entry = await js(`(function(){
         const side = [...document.querySelectorAll('.nav-btn')].find(b => /退出应用/.test(b.textContent));
         const setBtn = document.querySelector('.btn-quit-app');
         return {
             side: !!side,
-            setBtn: !!setBtn && /彻底退出应用/.test(setBtn.textContent),
+            setBtn: !!setBtn && setBtn.textContent.trim() === '退出应用',
             api: !!(window.host && typeof window.host.quit === 'function'),
         };
     })()`);
-    ok('侧边栏有「退出应用」', entry.side === true);
-    ok('设置页有「彻底退出应用」', entry.setBtn === true);
+    ok('侧边栏不再有退出入口', entry.side === false);
+    ok('设置页有「退出应用」', entry.setBtn === true);
     ok('preload 暴露了 host.quit', entry.api === true);
 
     const quiet = await js(`(function(){
@@ -221,8 +223,8 @@ app.whenReady().then(async () => {
         return { shown: shown, btns: btns, text: text };
     })()`);
     ok('专注中点退出会拦一次', busy.shown !== 'none', busy.shown);
-    ok('拦的时候给了「结束并退出」和「收进托盘」两条路',
-        busy.btns.indexOf('结束并退出') >= 0 && busy.btns.indexOf('收进托盘') >= 0,
+    ok('拦的时候给了「后台运行」和「结束并退出」两条路',
+        busy.btns.indexOf('后台运行') >= 0 && busy.btns.indexOf('结束并退出') >= 0,
         busy.btns.join('|'));
     ok('拦的时候说的是已经坐了几分钟，不是模板话术',
         /已经坐了\s*15\s*分钟/.test(busy.text), busy.text.slice(0, 80));
@@ -281,7 +283,7 @@ app.whenReady().then(async () => {
         return 1;
     })()`);
 
-    // 侧边栏：设置页，能看到「退出应用」
+    // 侧边栏切到设置页，看底部退出区
     await shot('94-sidebar-quit.png', `(function(){
         const btn = [...document.querySelectorAll('.nav-btn')].find(b => /设置/.test(b.textContent));
         switchTab('tab-settings', btn);

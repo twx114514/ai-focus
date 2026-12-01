@@ -1277,9 +1277,18 @@ function trayImage() {
     return nativeImage.createEmpty();
 }
 
+let uiLang = 'zh-CN';
+
 function trayLabel() {
-    return traymenu.statusText(focusUiState);
+    return traymenu.statusText(focusUiState, uiLang);
 }
+
+// 页面把当前界面语言推过来。托盘菜单跟着重建一次
+ipcMain.handle('host:set-lang', (_e, lang) => {
+    uiLang = lang === 'en-US' ? 'en-US' : 'zh-CN';
+    rebuildTrayMenu();
+    return { ok: true };
+});
 
 function rebuildTrayMenu() {
     if (!tray) return;
@@ -1294,9 +1303,9 @@ function rebuildTrayMenu() {
             sendToPage('tray:end');
         },
         quit: quitApp,
-    }));
+    }, uiLang));
     tray.setContextMenu(menu);
-    tray.setToolTip('珞珈 · 专注 — ' + trayLabel());
+    tray.setToolTip(traymenu.words(uiLang).tip + ' — ' + trayLabel());
 }
 
 function showMainWindow() {

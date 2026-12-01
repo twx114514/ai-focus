@@ -13,6 +13,15 @@ let isFocusing = false;
 let focusState = { sessionId: null, deadline: 0, totalMs: 0, timer: null, task: '', taskId: null };
 let selectedTaskId = null;
 
+/**
+ * 取词短写。中文环境原样返回，英文环境查字典；查不到也返回原文。
+ *
+ * 拼好的长句（"今天 30 分钟，离目标还差 90 分钟"）必须走这里，
+ * 因为整段文字每次都不一样，靠字典整句匹配永远对不上。
+ * 插值用 {name}，不要在模板串里直接拼数字——那样没法翻语序。
+ */
+const T = (s, vars) => (window.I18N ? I18N.t(s, vars) : s);
+
 const TOTAL_DASH = 565.48;   // 2πr，r=90
 
 // ===========================================================================
@@ -20,6 +29,17 @@ const TOTAL_DASH = 565.48;   // 2πr，r=90
 // ===========================================================================
 document.addEventListener('DOMContentLoaded', () => {
     Store.load();
+
+    // 语言要在任何渲染之前定下来：renderAll 里很多文案会走 t()，
+    // 晚一步就会先用中文填一遍再被翻掉，肉眼能看到闪一下
+    if (window.I18N) {
+        I18N.init();
+        // 托盘菜单在主进程里，拿不到 Store。启动时把语言推一次，
+        // 否则英文界面里右键托盘还是中文
+        if (window.host && typeof window.host.setLang === 'function') {
+            window.host.setLang(I18N.current()).catch(() => { });
+        }
+    }
 
     // 视觉层先起：它要往 body 上写 data-phase / data-glass / data-motion，
     // 这些属性决定第一帧长什么样。晚一步就会看见颜色"跳"一下。
@@ -219,9 +239,17 @@ function renderSetup() {
     const countEl = document.getElementById('setup-count');
     if (countEl) countEl.textContent = `${done} / ${total}`;
 
-    const left = SETUP_ITEMS.filter((it) => !st[it.key]).map((it) => it.title.replace(/（可选）/, ''));
+    // 先整句取词再去掉「（可选）」：反过来的话英文环境拿到的是
+    // 去掉括号的中文串，字典里没有这一条，翻译就漏了
+    const left = SETUP_ITEMS.filter((it) => !st[it.key]).map((it) => T(it.title).replace(/（可选）/, ''));
     const subEl = document.getElementById('setup-sub');
-    if (subEl) subEl.textContent = `还差：${left.join('、')}`;
+    if (subEl) {
+        // 英文不能照中文那样顿号连写：中文用「、」，英文要用 ", "，
+        // 而且每一项都得单独翻——整段拼出来的句子字典里没有
+        subEl.textContent = (window.I18N && I18N.isEnglish())
+            ? `Left: ${left.map((x) => I18N.t(x)).join(', ')}`
+            : `还差：${left.join('、')}`;
+    }
 
     const list = document.getElementById('setup-list');
     if (list) {
@@ -399,12 +427,16 @@ function liveFocusMinutes() {
 function loadAbout() {
     const el = document.getElementById('about-line');
     if (!el) return;
-    if (!window.host || !window.host.about) { el.textContent = '版本信息要在打包版里看。'; return; }
+    if (!window.host || !window.host.about) { el.textContent = T('版本信息要在打包版里看。'); return; }
 
     window.host.about().then((a) => {
-        if (!a || !a.userData) { el.textContent = '没读到版本信息。'; return; }
-        el.textContent = `版本 ${a.version}${a.packaged ? '' : '（开发版）'}｜数据目录：${a.userData}`;
-    }).catch(() => { el.textContent = '没读到版本信息。'; });
+        if (!a || !a.userData) { el.textContent = T('没读到版本信息。'); return; }
+        el.textContent = T('版本 {v}{dev}｜数据目录：{dir}', {
+            v: a.version,
+            dev: a.packaged ? '' : T('（开发版）'),
+            dir: a.userData,
+        });
+    }).catch(() => { el.textContent = T('没读到版本信息。'); });
 }
 
 function openDataDir() {
@@ -442,10 +474,11 @@ function setupHost() {
             const okF = !!(st && st.focus);
             const okB = !!(st && st.break);
             if (okF && okB) {
-                hint.textContent = '全局快捷键：Ctrl+Alt+F 开始 / 暂停，Ctrl+Alt+B 开始休息。在别的窗口里也能按。';
+                hint.textContent = T('全局快捷键：Ctrl+Alt+F 开始 / 暂停，Ctrl+Alt+B 开始休息。在别的窗口里也能按。');
             } else {
-                const bad = [!okF ? 'Ctrl+Alt+F' : '', !okB ? 'Ctrl+Alt+B' : ''].filter(Boolean).join('、');
-                hint.textContent = `${bad} 被其他程序占用了，这一组键暂时无效。其余功能不受影响。`;
+                const bad = [!okF ? 'Ctrl+Alt+F' : '', !okB ? 'Ctrl+Alt+B' : ''].filter(Boolean)
+                    .join(window.I18N && I18N.isEnglish() ? ', ' : '、');
+                hint.textContent = T('{keys} 被其他程序占用了，这一组键暂时无效。其余功能不受影响。', { keys: bad });
             }
             hint.style.color = (okF && okB) ? 'var(--ink-3)' : '#c84b31';
         }).catch(() => { });
@@ -2305,8 +2338,8 @@ function renderBestHours() {
     const total = Store.data.sessions.filter((s) => s.startedAt && !s.aborted).length;
 
     if (rows.length === 0 || total < 3) {
-        box.innerHTML = '<p class="empty-tip">样本还不够。完成 3 次专注后再来看。</p>';
-        if (tip) tip.innerText = `目前有 ${total} 次有效专注。`;
+        box.innerHTML = '<p class="empty-tip">' + T('样本还不够。完成 3 次专注后再来看。') + '</p>';
+        if (tip) tip.innerText = T('目前有 {n} 次有效专注。', { n: total });
         return;
     }
 
@@ -2352,7 +2385,7 @@ function renderWeekReport() {
 
     const r = Store.weekReport();
     if (r.isNew) {
-        box.innerHTML = '<p class="empty-tip">这周还没有记录。完成一次专注之后，这里会算出本周与上周同期的对比。</p>';
+        box.innerHTML = '<p class="empty-tip">' + T('这周还没有记录。完成一次专注之后，这里会算出本周与上周同期的对比。') + '</p>';
         return;
     }
 
@@ -3707,6 +3740,14 @@ function onTermStartChange(el) {
 /** 把毫秒差说成人话。1 小时内按分钟，2 天内按小时，再往上按天 */
 function humanSpan(ms) {
     const min = Math.max(1, Math.round(Math.abs(ms) / 60000));
+    if (window.I18N && I18N.isEnglish()) {
+        // 英文用 "2 h" / "3 d" 这种缩写：同样的信息，少占三分之二的宽度。
+        // 列表每行还有「还剩」和提醒时间，写全 "2 hours" 会挤到换行
+        if (min < 60) return min + ' min';
+        const h = Math.round(min / 60);
+        if (h < 48) return h + ' h';
+        return Math.round(h / 24) + ' d';
+    }
     if (min < 60) return min + ' 分钟';
     const h = Math.round(min / 60);
     if (h < 48) return h + ' 小时';
@@ -3725,12 +3766,13 @@ function shortDay(dateStr) {
 /** 提醒标签。全天事件写死「当天 8:00」，因为它不走提前量 */
 function remindLabel(ev) {
     const days = Number(ev.remindDays);
-    if (!Number.isFinite(days) || days < 0) return '不提醒';
+    const en = window.I18N && I18N.isEnglish();
+    if (!Number.isFinite(days) || days < 0) return en ? 'Off' : '不提醒';
     const clock = /^\d{2}:\d{2}$/.test(String(ev.remindClock || '')) ? ev.remindClock : '08:00';
-    if (days === 0) return '当天 ' + clock;
-    if (days === 7) return '提前 1 周 ' + clock;
-    if (days === 14) return '提前 2 周 ' + clock;
-    return `提前 ${days} 天 ` + clock;
+    if (days === 0) return (en ? 'Same day ' : '当天 ') + clock;
+    if (days === 7) return (en ? '1 week before ' : '提前 1 周 ') + clock;
+    if (days === 14) return (en ? '2 weeks before ' : '提前 2 周 ') + clock;
+    return (en ? `${days} days before ` : `提前 ${days} 天 `) + clock;
 }
 
 /** 提醒下拉。选项和有没有填时间无关了——「提前几天」是日历上的事，
@@ -3740,7 +3782,7 @@ function fillEventRemindOptions() {
     if (!sel) return;
     const keep = sel.value;
     sel.innerHTML = Store.REMIND_DAY_CHOICES
-        .map((o) => `<option value="${o.v}">${o.label}</option>`)
+        .map((o) => `<option value="${o.v}">${T(o.label)}</option>`)
         .join('');
     // 默认给"当天"：加一件事却收不到任何回响，等于把提醒做成了摆设
     if (Store.REMIND_DAY_CHOICES.some((o) => String(o.v) === String(keep))) sel.value = keep;
@@ -3762,18 +3804,20 @@ function onEventRemindTimeChange() {
     const dueT = (document.getElementById('ev-time') || {}).value || '';
 
     if (!Number.isFinite(days) || days < 0) {
-        hint.textContent = '不会提醒。列表里仍然能看到它。';
+        hint.textContent = T('不会提醒。列表里仍然能看到它。');
         hint.classList.remove('is-bad');
         return;
     }
 
-    const when = days === 0
-        ? `当天 ${clock}`
-        : `${days === 7 ? '提前 1 周' : days === 14 ? '提前 2 周' : `提前 ${days} 天`} ${clock}`;
+    // 提醒时刻的说明是拼出来的，不能靠字典整句：把「什么时候」交给 T 插值
+    const when = days === 0 ? T('当天')
+        : days === 7 ? T('提前 1 周')
+        : days === 14 ? T('提前 2 周')
+        : T('提前 {n} 天', { n: days });
     const bad = days === 0 && dueT && clock >= dueT;
     hint.textContent = bad
-        ? `${when} 提醒，但已经不早于截止 ${dueT} 了，到点会跳过。`
-        : `${when} 提醒。`;
+        ? T('{when} {clock} 提醒，但已经不早于截止 {due} 了，到点会跳过。', { when, clock, due: dueT })
+        : T('{when} {clock} 提醒。', { when, clock });
     hint.classList.toggle('is-bad', !!bad);
     if (tip && tip.classList.contains('is-bad')) tip.classList.remove('is-bad');
 }
@@ -3783,8 +3827,8 @@ function onEventTimeChange() {
     const time = (document.getElementById('ev-time') || {}).value;
     if (tip && !tip.classList.contains('is-bad')) {
         tip.textContent = time
-            ? `截止 ${time}。提醒按上面那两格来，默认当天 08:00。`
-            : '不填时间就是全天，截止算到 23:59。提醒按上面那两格来。';
+            ? T('截止 {time}。提醒按上面那两格来，默认当天 08:00。', { time })
+            : T('不填时间就是全天，截止算到 23:59。提醒按上面那两格来。');
     }
     onEventRemindTimeChange();
 }
@@ -3794,10 +3838,32 @@ function onEventRemindToggle(el) {
     Store.save();
 }
 
+/**
+ * 切界面语言。
+ *
+ * 专注中不让切：切语言要整页重载，正在计时的这一场会当场断掉——
+ * 数据上会留下一条"异常退出"。与其让他事后发现少了一场，不如现在说清楚。
+ * 其余情况直接换，页面重载 200 毫秒，数据都在本地不动。
+ */
+function onLangChange(el) {
+    const v = el.value;
+    if (!window.I18N) return;
+
+    if (isFocusing) {
+        el.value = I18N.current();
+        showModal('专注中先不切语言', `
+            <p>切换界面语言要重新加载窗口，这一场会被中断。</p>
+            <p style="font-size:13px;color:var(--ink-3);margin-top:10px;">
+                等这一场结束，或者点「提前结束」之后再切。计时和数据都不会丢。</p>`);
+        return;
+    }
+
+    I18N.setLang(v);   // 内部会存设置并 reload
+}
+
 /** 日程表单的初始状态：日期默认今天（加"今天之内要做的事"占九成），
  *  提醒下拉跟着"有没有填时间"变，开关状态从设置读回来 */
-function initEventForm() {
-    const date = document.getElementById('ev-date');
+function initEventForm() {    const date = document.getElementById('ev-date');
     if (date && !date.value) date.value = Store.todayKey();
     fillEventRemindOptions();
     const clock = document.getElementById('ev-remind-clock');
@@ -3825,12 +3891,12 @@ function addEventFromForm() {
     };
 
     if (!title || !title.value.trim()) {
-        say('先写清楚要做什么——「交电路实验报告」比「实验」有用得多。', true);
+        say(T('先写清楚要做什么——「交电路实验报告」比「实验」有用得多。'), true);
         if (title) title.focus();
         return;
     }
     if (!date || !date.value) {
-        say('选一个日期。只填日期也行，当天早上会提醒。', true);
+        say(T('选一个日期。只填日期也行，当天早上会提醒。'), true);
         if (date) date.focus();
         return;
     }
@@ -3852,12 +3918,12 @@ function addEventFromForm() {
     const warn = Store.checkRemind(ev);
 
     title.value = '';
-    const when = shortDay(ev.date) + (ev.time ? ' ' + ev.time : ' 全天');
+    const when = shortDay(ev.date) + ' ' + (ev.time || T('全天'));
     const at = Store.eventRemindAt(ev);
-    say(warn
-        ? `已加入：${when}。${warn}`
-        : `已加入：${when}。${at ? remindLabel(ev) + ' 提醒你。' : '未开提醒。'}`,
-    !!warn);
+    const tail = warn
+        ? warn
+        : (at ? T('{when} 提醒你。', { when: remindLabel(ev) }) : T('未开提醒。'));
+    say(T('已加入：{when}。', { when }) + tail, !!warn);
     onEventRemindTimeChange();
     renderEvents();
     renderDailyBrief();
@@ -3901,11 +3967,11 @@ function renderEvents() {
     const done = rows.filter((x) => x.e.done).sort((a, b) => b.t - a.t);
 
     const buckets = [
-        { key: 'late', label: '已过期', list: [] },
-        { key: 'today', label: '今天', list: [] },
-        { key: 'tmr', label: '明天', list: [] },
-        { key: 'later', label: '之后', list: [] },
-        { key: 'done', label: '已完成', list: [] },
+        { key: 'late', label: T('已过期'), list: [] },
+        { key: 'today', label: T('今天'), list: [] },
+        { key: 'tmr', label: T('明天'), list: [] },
+        { key: 'later', label: T('之后'), list: [] },
+        { key: 'done', label: T('已完成'), list: [] },
     ];
     open.forEach((x) => {
         if (x.t < now) buckets[0].list.push(x);
@@ -3921,17 +3987,19 @@ function renderEvents() {
     if (countEl) {
         const openToday = open.filter((x) => x.e.date === today && x.t >= now).length;
         const late = buckets[0].list.length;
+        const en = window.I18N && I18N.isEnglish();
         const parts = [];
-        if (openToday) parts.push(`今天 ${openToday} 件`);
-        if (late) parts.push(`逾期 ${late} 件`);
+        if (openToday) parts.push(en ? `${openToday} today` : `今天 ${openToday} 件`);
+        if (late) parts.push(en ? `${late} overdue` : `逾期 ${late} 件`);
+        const wrap = (s) => (en ? ` (${s})` : `（${s}）`);
         countEl.textContent = parts.length
-            ? `（${parts.join(' · ')}）`
-            : (rows.length ? '（都清完了）' : '');
+            ? wrap(parts.join(' · '))
+            : (rows.length ? wrap(en ? 'all clear' : '都清完了') : '');
         countEl.style.cssText = 'font-weight:400;font-size:12px;color:' + (late ? '#c84b31' : '#999') + ';';
     }
 
     if (!rows.length) {
-        box.innerHTML = '<p class="empty-tip">还没有日程。上面填一件——比如「周五之前交实验报告」，选个日期，回车。</p>';
+        box.innerHTML = '<p class="empty-tip">' + T('还没有日程。上面填一件——比如「周五之前交实验报告」，选个日期，回车。') + '</p>';
         return;
     }
 
@@ -3939,10 +4007,10 @@ function renderEvents() {
         const items = b.list.map((x) => {
             const e = x.e;
             const late = !e.done && x.t < now;
-            const when = shortDay(e.date) + (e.time ? ' ' + e.time : ' 全天');
+            const when = shortDay(e.date) + ' ' + (e.time || T('全天'));
             const left = e.done
                 ? ''
-                : `<span class="${late ? 'ev-late' : ''}">${late ? '已过 ' : '还剩 '}${humanSpan(x.t - now)}</span>`;
+                : `<span class="${late ? 'ev-late' : ''}">${late ? T('已过') : T('还剩')} ${humanSpan(x.t - now)}</span>`;
             return `<div class="ev-row${late ? ' is-late' : ''}${e.done ? ' is-done' : ''}">
                 <input type="checkbox"${e.done ? ' checked' : ''}
                        onchange="toggleEventDone('${e.id}', this)"
@@ -3952,7 +4020,7 @@ function renderEvents() {
                     <div class="ev-meta">
                         <span>${when}</span>
                         ${left}
-                        <span>提醒：${remindLabel(e)}</span>
+                        <span>${(window.I18N && I18N.isEnglish()) ? 'Remind: ' : '提醒：'}${remindLabel(e)}</span>
                         ${e.note ? `<span>${escapeHTML(e.note)}</span>` : ''}
                     </div>
                 </div>
@@ -4051,11 +4119,11 @@ function renderTop3() {
 
     const arr = Store.topPlaces(7, 3);
     if (arr.length === 0) {
-        list.innerHTML = '<li class="empty-tip">近 7 天没有分心记录。开始一次专注后自动记录。</li>';
+        list.innerHTML = '<li class="empty-tip">' + T('近 7 天没有分心记录。开始一次专注后自动记录。') + '</li>';
         return;
     }
     list.innerHTML = arr.map((item) =>
-        `<li><span>${escapeHTML(placeLabel(item))}</span><span style="color:#c84b31;">${item.count} 次</span></li>`
+        `<li><span>${escapeHTML(placeLabel(item))}</span><span style="color:#c84b31;">${T('{n} 次', { n: item.count })}</span></li>`
     ).join('');
 }
 
@@ -4236,15 +4304,15 @@ function renderDailyBrief() {
     const parts = [];
 
     if (min === 0) {
-        parts.push(`今天还没开始。目标 ${goal} 分钟，先做 15 分钟，把身子坐进椅子就够了。`);
+        parts.push(T('今天还没开始。目标 {goal} 分钟，先做 15 分钟，把身子坐进椅子就够了。', { goal }));
     } else if (min < goal) {
-        parts.push(`今天 <b>${min}</b> 分钟，离目标还差 <b>${goal - min}</b> 分钟。`);
+        parts.push(T('今天 <b>{min}</b> 分钟，离目标还差 <b>{left}</b> 分钟。', { min, left: goal - min }));
     } else {
-        parts.push(`今天 <b>${min}</b> 分钟，目标已经够了。剩下的时间留给复习，别再开新坑。`);
+        parts.push(T('今天 <b>{min}</b> 分钟，目标已经够了。剩下的时间留给复习，别再开新坑。', { min }));
     }
 
     if (st.distractPerHour >= 6) {
-        parts.push(`分心率 <b>${st.distractPerHour}</b> 次／小时偏高，把手机放到看不见的地方，比靠意志力管用。`);
+        parts.push(T('分心率 <b>{rate}</b> 次／小时偏高，把手机放到看不见的地方，比靠意志力管用。', { rate: st.distractPerHour }));
     }
     // 日程排在专注进度后面、分心前面：它是"外部有时间点的事"，
     // 比"你今天坐得够不够"更硬——坐得再久，报告没交也是没交
@@ -4253,15 +4321,21 @@ function renderDailyBrief() {
     if (lateEv.length) {
         // 「最早的」而不是「最近的」：eventsOverdue 按截止时刻正序，
         // 第一件是拖得最久的那件，不是时间上离现在最近的那件
-        parts.push(`有 <b>${lateEv.length}</b> 件日程过点了还没勾掉，最早的是「${escapeHTML(lateEv[0].title)}」。`);
+        parts.push(T('有 <b>{n}</b> 件日程过点了还没勾掉，最早的是「{title}」。', {
+            n: lateEv.length, title: escapeHTML(lateEv[0].title),
+        }));
     }
     if (todayEv.length) {
-        parts.push(`今天还有 <b>${todayEv.length}</b> 件到期。`);
+        parts.push(T('今天还有 <b>{n}</b> 件到期。', { n: todayEv.length }));
     }
     if (top && top.count >= 2) {
-        parts.push(`近 7 天分心最常去 <b>${escapeHTML(placeLabel(top))}</b>，${top.count} 次。`);
+        parts.push(T('近 7 天分心最常去 <b>{place}</b>，{n} 次。', {
+            place: escapeHTML(placeLabel(top)), n: top.count,
+        }));
     }
-    if (plan.length && min === 0) parts.push(`今日三件事已经排了 ${plan.length} 件，挑最轻的那件开个头。`);
+    if (plan.length && min === 0) {
+        parts.push(T('今日三件事已经排了 {n} 件，挑最轻的那件开个头。', { n: plan.length }));
+    }
 
     box.innerHTML = parts.join(' ');
 }
@@ -4286,7 +4360,7 @@ function renderAbortInsight() {
 
     if (arr.length < 3) {
         box.innerHTML = `<p style="font-size:12px;color:var(--ink-3);line-height:1.8;">
-            中断满 3 次、并且选过原因之后，这里会给出归因。</p>`;
+            ${T('中断满 3 次、并且选过原因之后，这里会给出归因。')}</p>`;
         return;
     }
 
@@ -4624,9 +4698,11 @@ function renderGrowth() {
 
     const set = (id, v) => { const e = document.getElementById(id); if (e) e.innerText = v; };
     set('streak-days', streak.days);
-    set('level-name', lv.name);
+    set('level-name', T(lv.name));
     set('level-total', lv.total);
-    set('level-next', lv.nextName ? `距「${lv.nextName}」还差 ${lv.toNext} 分钟` : '已达最高等级');
+    set('level-next', lv.nextName
+        ? T('距「{name}」还差 {n} 分钟', { name: T(lv.nextName), n: lv.toNext })
+        : T('已达最高等级'));
 
     // 补签卡入口。Store.useStreakCard() 一直有方法、streak.cards 一直有数据，
     // 但界面上没地方点，这个功能等于不存在。
@@ -4636,13 +4712,15 @@ function renderGrowth() {
     if (cardRow) {
         const st = Store.streakCardState ? Store.streakCardState() : { cards: streak.cards || 0, canUse: false, why: 'no-gap' };
         if (st.canUse) {
-            cardRow.innerHTML = `补签卡 <b>${st.cards}</b> 张
+            cardRow.innerHTML = T('补签卡 <b>{n}</b> 张', { n: st.cards }) + `
                 <button class="mini-btn" style="margin-left:8px;" onclick="claimStreakCard()">补上昨天</button>
                 <span style="color:var(--ink-3);">（补上后连续打卡接回 ${streak.days + 1} 天）</span>`;
         } else if (st.why === 'no-card') {
-            cardRow.innerHTML = '补签卡已用完。每连续 7 天会补发一张。';
+            cardRow.innerHTML = T('补签卡已用完。每连续 7 天会补发一张。');
         } else {
-            cardRow.innerHTML = `补签卡 <b>${st.cards}</b> 张｜${streakWhyText(st.why, st.missed)}`;
+            cardRow.innerHTML = T('补签卡 <b>{n}</b> 张', { n: st.cards })
+                + ((window.I18N && I18N.isEnglish()) ? ' · ' : '｜')
+                + streakWhyText(st.why, st.missed);
         }
     }
 
@@ -4665,7 +4743,7 @@ function renderGrowth() {
     if (list) {
         list.innerHTML = owned.length
             ? owned.map((b) => `<span class="badge badge-on" title="${b.desc}">${b.name}</span>`).join('')
-            : '<span class="badge-empty">还没有成就。完成一次专注，第一个就亮了。</span>';
+            : '<span class="badge-empty">' + T('还没有成就。完成一次专注，第一个就亮了。') + '</span>';
     }
 
     const cnt = document.getElementById('badge-count');
@@ -4786,12 +4864,12 @@ function announceNewBadges() {
 // 迟早出现「卡片说能补、弹窗说补不了」这种自相矛盾
 function streakWhyText(why, missed) {
     switch (why) {
-        case 'no-card': return '补签卡已用完，每连续 7 天会补发一张。';
-        case 'no-record': return '还没有打卡记录，今天开始就算第一天。';
-        case 'today-done': return '今天已经打过卡了，不需要补签。';
-        case 'no-gap': return '连续没断，这张卡留着以后用。';
-        case 'gap-too-long': return `已经断了 ${missed} 天，一张卡只能补一天，补不回来。从今天重新开始也一样算数。`;
-        default: return '现在用不了补签卡。';
+        case 'no-card': return T('补签卡已用完，每连续 7 天会补发一张。');
+        case 'no-record': return T('还没有打卡记录，今天开始就算第一天。');
+        case 'today-done': return T('今天已经打过卡了，不需要补签。');
+        case 'no-gap': return T('连续没断，这张卡留着以后用。');
+        case 'gap-too-long': return T('已经断了 {n} 天，一张卡只能补一天，补不回来。从今天重新开始也一样算数。', { n: missed });
+        default: return T('现在用不了补签卡。');
     }
 }
 
@@ -4819,7 +4897,7 @@ function renderReviews() {
     const now = Date.now();
     const due = Store.data.reviews.filter((r) => !r.done && new Date(r.dueAt).getTime() <= now);
     if (due.length === 0) {
-        box.innerHTML = '<p class="empty-tip">今天没有到期的复习。完成的任务会自动排入复习队列。</p>';
+        box.innerHTML = '<p class="empty-tip">' + T('今天没有到期的复习。完成的任务会自动排入复习队列。') + '</p>';
         return;
     }
     box.innerHTML = due.map((r) => {
@@ -4858,6 +4936,35 @@ function markReviewed(id) {
 // 两句话不在一个话语体系，读起来像两张卡的文案拼在一起。
 // 只留跟「坐下来、积累、惜时、做完」直接相关的 51 条，51 天不重样。
 // 增删只改这个数组，取句逻辑按 length 取模，不用同步改数。
+// 英文格言池。和中文那组不是一一对应：按同一口气写，
+// 宁可少几条，也不要那种一看就是从中文硬翻过来的句子
+const QUOTES_EN = [
+    'A thousand miles begins with a single step.',
+    'A tree you can barely embrace grew from a sprout.',
+    'Read widely, take little; store deep, release slowly.',
+    'Talent is accumulated, not granted.',
+    'Nothing you actually finish is lost.',
+    'Mountains refuse no dust; rivers refuse no drop.',
+    'Learn broadly, question closely, think carefully, act firmly.',
+    'Without study, ability does not widen.',
+    'Reading without thinking is blind; thinking without reading is empty.',
+    'What comes from paper stays shallow until your hands do it.',
+    'An old book bears a hundred readings.',
+    'The lamp at midnight, the rooster at dawn — that is when you read.',
+    'Young, you forget to study; old, you regret the delay.',
+    'An inch of time is not a small thing.',
+    'This hour will not come back.',
+    'What you leave unfinished today, you will not finish tomorrow.',
+    'Those who act arrive; those who walk reach.',
+    'Perseverance carries its own fragrance.',
+    'Everything begins; few see it through.',
+    'End as carefully as you began and nothing is ruined.',
+    'The road is long, but walking brings you there.',
+    'Better to weave a net than to envy the fish.',
+    'The blade is sharpened on the stone; the plum smells of the cold.',
+    'Steady, day after day, is still progress.',
+];
+
 const QUOTES = [
     // —— 坐得住：先把身子安定下来 ——
     '板凳要坐十年冷，文章不写一句空。',
@@ -4927,8 +5034,11 @@ function showDailyQuote() {
         const d = new Date();
         // 用「年月日」拼一个稳定的序号：同一天刷新几次都是同一句。
         // 372 和 31 只要求大于实际取值（闰年 366 天 / 12 个月），不用精确
-        const idx = (d.getFullYear() * 372 + d.getMonth() * 31 + d.getDate()) % QUOTES.length;
-        box.innerText = QUOTES[idx];
+        // 英文模式换一套，不翻中文诗：把「不积跬步」译成英文读起来要么生硬，
+        // 要么丢掉原意。宁可另写一组同气质的英文格言，也不做逐字翻译
+        const pool = (window.I18N && I18N.isEnglish() && QUOTES_EN.length) ? QUOTES_EN : QUOTES;
+        const idx = (d.getFullYear() * 372 + d.getMonth() * 31 + d.getDate()) % pool.length;
+        box.innerText = pool[idx];
     }
 
     // 语录下面那块本周数据。数字在 store 里算，这里只负责画
@@ -4972,7 +5082,7 @@ function initAtmosphere() {
         quality: s.quality || 'full',
         onPhaseChange: (p) => {
             const el = document.getElementById('phase-now');
-            if (el) el.value = p.label;
+            if (el) el.value = T(p.label);
             // 只在没在专注时说一句。专注中跨时段还出声，等于自己制造干扰
             if (!isFocusing) setStatus(p.label + ' · ' + p.poem, '');
         },
@@ -5153,7 +5263,7 @@ function previewPhase() {
     Atmosphere.phase = next;
     Atmosphere.applyPhase(document.body, false);
     const el = document.getElementById('phase-now');
-    if (el) el.value = next.label;
+    if (el) el.value = T(next.label);
 }
 
 // ---------------------------------------------------------------------------
@@ -6595,6 +6705,7 @@ function syncSettingsUI() {
     set('set-break', s.breakMin);
     set('set-longbreak', s.longBreakMin);
     set('set-longevery', s.longBreakEvery);
+    set('set-lang', (window.I18N ? I18N.current() : (s.lang || 'zh-CN')));
     set('set-sedentary-min', s.sedentaryMin);
     check('set-sedentary', s.sedentaryWarn !== false);
     set('set-light', s.lightDistractSec);
@@ -6631,5 +6742,5 @@ function syncSettingsUI() {
     document.body.style.setProperty('--photo-dim', dim + '%');
 
     const phaseEl = document.getElementById('phase-now');
-    if (phaseEl && window.Atmosphere) phaseEl.value = Atmosphere.phase.label;
+    if (phaseEl && window.Atmosphere) phaseEl.value = T(Atmosphere.phase.label);
 }
