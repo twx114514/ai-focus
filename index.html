@@ -106,9 +106,6 @@
                         </svg>
                         <div class="focus-text" id="focus-time-text">点击入定</div>
                     </div>
-                    <p style="color:#999;font-size:13px;margin-top:14px;">
-                        专注中切到其他窗口会被记录，回来时能看到离开了多久
-                    </p>
 
                     <!-- 环境音律（第 20 项）：入定时自动放，结束淡出 -->
                     <div class="sound-row">
@@ -148,9 +145,7 @@
                         </div>
                         <div class="track-list" id="track-list"></div>
                     </div>
-                    <p style="color:#999;font-size:12px;margin-top:6px;" id="sound-tip">
-                        雨声不联网也能响；本地音频可多选
-                    </p>
+                    <p style="color:#999;font-size:12px;margin-top:6px;display:none;" id="sound-tip"></p>
 
                     <!-- 纸面模式：系统分不清「看纸质书」和「人走了」。
                          不给系统猜，交给用户声明——开了就只记娱乐/社交，
@@ -161,7 +156,7 @@
                             纸面模式：这一场在看纸质资料
                         </label>
                         <p class="paper-hint" id="paper-hint">
-                            关着时，离开电脑超过 5 分钟记一次分心（回来一次算一次，不会按分钟累加）。
+                            离开电脑超过 5 分钟记一次分心。
                         </p>
                     </div>
 
@@ -192,10 +187,7 @@
                         <select id="plan-style-select" class="guofeng-select" style="flex:1;min-width:120px;margin:0;"
                                 onchange="onPromptStyleChange(this)"></select>
                     </div>
-                    <p id="plan-style-hint" style="font-size:12px;color:var(--ink-3);margin:0 0 4px;"></p>
-                    <p style="font-size:12px;color:var(--ink-3);margin:0 0 10px;">
-                        这套设置也作用于「先生」聊天。拆完先看，点「加入任务树」才写进去。
-                    </p>
+                    <p id="plan-style-hint" style="font-size:12px;color:var(--ink-3);margin:0 0 10px;"></p>
                     <input type="text" id="task-input" class="guofeng-input" placeholder="输入一个模糊目标，回车加入任务树">
                     <div class="btn-group">
                         <button onclick="addTaskFromInput()">加入任务树</button>
@@ -207,7 +199,7 @@
 
                     <!-- 长文速读：不新开页面，用同一套 AI 通道 -->
                     <details style="margin-top:12px;" id="digest-panel">
-                        <summary style="font-size:13px;color:var(--ink-2);cursor:pointer;">长文速读 · 贴文字或传文件（PDF / Word / 图片）</summary>
+                        <summary style="font-size:13px;color:var(--ink-2);cursor:pointer;">长文速读（PDF / Word / 图片）</summary>
 
                         <!-- 文件入口。拖拽和点选走同一条解析路径，结果一样 -->
                         <div class="digest-drop" id="digest-drop">
@@ -220,7 +212,7 @@
                         </div>
 
                         <textarea id="digest-input" class="tt-textarea" rows="5" spellcheck="false"
-                            placeholder="也可以直接把要读的段落贴进来。摘要只输出要点，翻译保留原意不润色。"></textarea>
+                            placeholder="也可以直接把要读的段落贴进来。"></textarea>
                         <div class="btn-group" style="margin-top:8px;">
                             <button class="mini-btn" onclick="aiDigest('summary')"
                                 title="只留结论，最多 5 条，每条一行">提炼要点</button>
@@ -256,7 +248,7 @@
                     <button onclick="analyzeEmotion()">情绪文字自查</button>
                 </div>
                 <p style="font-size:12px;color:#999;margin-top:10px;">
-                    情绪自查只分析你输入的文字，不读摄像头、不录音。这是关键词计数，不是医学判断。
+                    只分析你输入的文字，不读摄像头、不录音，也不是医学判断。
                 </p>
 
                 <div id="breath-box" style="display:none;text-align:center;margin-top:20px;">
@@ -286,52 +278,26 @@
 
             <div class="card" style="border-left:4px solid #b9b0a2;">
                 <h3>这一页在看什么</h3>
-                <p style="font-size:13px;line-height:1.9;color:#666;">
-                    只看得到你切到了哪个程序，看不到里面的内容。
-                    <b>娱乐、社交、长时间离开电脑</b>算分心；切到 Word、PDF、编辑器不算。
-                    浏览器里在看什么，靠窗口标题认——B站、知乎、抖音这些标题里带站名的能认出来。
+                <p style="font-size:13px;line-height:1.9;color:#666;margin:0;">
+                    只看得到你切到了哪个程序，看不到里面的内容。娱乐、社交、长时间离开电脑算分心，切到 Word、PDF、编辑器不算。
                 </p>
-                <details class="more-info">
-                    <summary>边界和做不到的事</summary>
-                    <p>
-                        判断分两件事：人在不在电脑前（多久没碰键鼠）、在电脑前时前面是什么程序
-                        （进程名 + 窗口标题，专注期间每 5 秒采一次）。
-                        不碰键鼠又没切程序时，系统分不清「在看纸质资料」和「人走了」——默认按人走了处理，
-                        勾上专注面板里的「纸面模式」这一类就不记。
-                    </p>
-                    <p>
-                        记录写的是「切到 B站 42 秒」这种事实，不是「你在看抖音」这种推断；同一个浏览器
-                        分不出用途时就写「在浏览器（用途不明）」。
-                    </p>
-                    <p>
-                        看不到网页正文、聊天记录、文档内容，拦不住别人的系统通知，也管不到你手机在干什么。
-                        进程识别依赖系统自带的 PowerShell，被安全策略禁掉时会退化成只知道人走没走。
-                    </p>
-                </details>
             </div>
 
             <!-- 网页哨兵：数据来自浏览器扩展，不是应用自己偷看的 -->
             <div class="card">
                 <h3>网页哨兵 <span style="font-weight:400;font-size:12px;color:#999;">（可选 · 装了更准）</span></h3>
                 <p style="font-size:12px;color:var(--ink-3);margin:0 0 10px;line-height:1.8;">
-                    <b>只在专注期间记录。</b>没开始、或者暂停了，扩展发来的东西一律丢弃。
+                    <b>只在专注期间记录。</b>
                 </p>
 
                 <!-- 扩展装起来必须开开发者模式，这是 Chromium 的规定，绕不过去。
                      能省的是"找文件夹"和"敲地址"两步，所以这里给按钮和现成地址。
                      同时说明白不装也能用——否则用户会以为不装这块功能就是废的 -->
                 <details class="more-info">
-                    <summary>装扩展要开开发者模式，为什么？</summary>
+                    <summary>怎么装（要先开开发者模式）</summary>
                     <p>
-                        Chrome 和 Edge 只允许两种扩展：从商店装的，或者你自己指定一个本地文件夹。
-                        后者必须先在扩展页打开「开发者模式」，这是浏览器的安全规定，
-                        应用这边绕不过去——能做的只是把你送到正确的位置。
-                    </p>
-                    <p>
-                        <b>不装也能用。</b>桌面端本来就在读窗口标题：B站、知乎、抖音、小红书、
-                        YouTube 这些标题里带站名的，不装扩展一样能认出来，一样计入分心。
-                        装扩展补的是另外两个缺口：
-                        <b>标题里不带站名的</b>（教务系统、学校平台这类），以及<b>精确的域名</b>。
+                        不装也能用：标题里带站名的站点（B站、知乎、抖音）照样认得出来，
+                        扩展补的是不带站名的教务系统这类，以及精确域名。
                     </p>
                     <div class="ext-steps">
                         <div>1. 点下面「打开扩展文件夹」，记住这个窗口</div>
@@ -351,7 +317,7 @@
                 <div id="web-summary" class="web-summary"></div>
                 <div id="web-report-list" class="log-list">
                     <p class="empty-tip">
-                        开始一次专注后，这里会出现今天专注期间上过的网站。没开始时一条都不记。
+                        专注期间上过的网站会出现在这里。
                     </p>
                 </div>
                 <!-- AI 判站：规则表只能覆盖已知域名，判不出来的交给大模型。
@@ -361,13 +327,11 @@
                     用 AI 判断认不出的站点和软件
                 </label>
                 <p class="paper-hint" id="web-ai-hint" style="margin-left:26px;">
-                    网页发域名和标题，软件发产品名和厂商，都发给你自己配的大模型。
-                    同一个站或同一款软件只问一次。软件这边只采纳「是学习工具」这一个结论，
-                    判成娱乐会让分心次数变多，那条线由本地规则把关。没配 Key 时不发任何请求。
+                    发给你自己配的大模型：网页发域名和标题，软件发产品名。同一个站只问一次，没配 Key 不发请求。
                 </p>
 
                 <p style="font-size:12px;color:#999;margin-top:10px;">
-                    只收域名、标题、停留秒数。不收正文和输入框内容。开关关着时数据不出本机。
+                    只收域名、标题、停留秒数，不收正文和输入框内容。
                 </p>
             </div>
 
@@ -384,9 +348,7 @@
                         <button class="js-distract" onclick="logDistractionManually()">记一次分心</button>
                         <button onclick="renderDistractionLog()">刷新</button>
                     </div>
-                    <p id="distract-hint" class="paper-hint flat" style="margin-top:8px;">
-                        记录只在专注中产生，所以「记一次分心」也只在专注中可点。
-                    </p>
+                    <p id="distract-hint" class="paper-hint flat" style="margin-top:8px;display:none;"></p>
                 </div>
 
                 <div class="card">
@@ -414,14 +376,11 @@
                     <span id="threshold-tip" class="th-tip"></span>
                 </div>
                 <p style="font-size:12px;color:#999;margin-top:10px;">
-                    默认 15 秒 / 60 秒。调低更敏感，但切过去看一眼就回来也会被记。
-                    浏览器那条默认更宽，因为光看标题分不出你在查资料还是刷视频。
-                    这两条有先后关系（浏览器那条必须更宽），所以只有这一处还要点保存。
+                    默认 15 / 60 秒。调低更敏感，浏览器那条必须比前者宽，所以这处仍要手动保存。
                 </p>
                 <p style="font-size:12px;color:#999;margin-top:6px;">
-                    「离开电脑」另算一条线：不碰键鼠超过
-                    <b id="away-sec-hint">300</b> 秒（约 <b id="away-min-hint">5</b> 分钟）记一次，计入分心。
-                    勾了「纸面模式」就不记。
+                    「离开电脑」另算一条：不碰键鼠超过
+                    <b id="away-sec-hint">300</b> 秒（约 <b id="away-min-hint">5</b> 分钟）记一次。
                 </p>
             </div>
         </div>
@@ -465,7 +424,12 @@
                     <div class="chart-container" id="chart-radar" style="height:260px;"></div>
                     <!-- 五维怎么算的：图上五个数，光看图看不出 17 和 0 的差别在哪。
                          口径写在这里，看的时候就在旁边，不用翻文档 -->
-                    <div id="radar-explain" class="radar-explain"></div>
+                    <!-- 五个分数的算式收进折叠里：想核对的人点开就有，
+                         不想看的人不必先滚过五行公式 -->
+                    <details class="radar-fold">
+                        <summary>五个数怎么算的</summary>
+                        <div id="radar-explain" class="radar-explain"></div>
+                    </details>
                     <div class="chart-container" id="chart-line" style="height:250px;"></div>
                 </div>
 
@@ -487,7 +451,7 @@
                 <div class="card">
                     <h3>本周复盘</h3>
                     <div id="week-report" class="week-report">
-                        <p class="empty-tip">这周还没有记录。完成一次专注之后这里会自动算出本周与上周同期的对比。</p>
+                        <p class="empty-tip">这周还没有记录。</p>
                     </div>
                     <!-- 中断归因：读的是用户自己选的原因，不是猜的 -->
                     <div id="abort-insight" style="margin-top:12px;"></div>
@@ -507,8 +471,7 @@
                     <input type="file" id="import-json-file" accept=".json,application/json" style="display:none"
                            onchange="onImportFileChange(this)">
                     <p style="font-size:12px;color:#999;margin-bottom:12px;">
-                        JSON 用来换电脑搬数据，CSV 用来在 Excel 里看。导入按 id 合并，不覆盖已有记录。<br>
-                        每次导出都单独存一个文件（文件名带导出时分），不会盖掉上一次。
+                        JSON 换电脑搬数据，CSV 进 Excel。导入按 id 合并，不覆盖已有记录。
                     </p>
                     <div id="billing-diary" class="billing-diary">今日暂无修习账单。</div>
                 </div>
@@ -531,8 +494,7 @@
                     <button class="mini-btn" onclick="saveAnnualImage()">存成图片</button>
                 </div>
                 <p class="paper-hint flat" style="margin-top:6px;">
-                    存成一张竖版长图，写汇报、贴 PPT、发给别人都行。数字和上面完全一样；
-                    存完之后再补记录，图片不会跟着变，要重新存一次。
+                    存成竖版长图，数字与上面一致；补了记录要重新存一次。
                 </p>
             </div>
         </div>
@@ -622,7 +584,6 @@
             <div class="settings-bar">
                 <span class="settings-bar-dot" aria-hidden="true"></span>
                 <span id="settings-saved">改动即时生效，没有「保存」按钮</span>
-                <span class="settings-bar-hint">输入框按回车或点一下别处就生效</span>
             </div>
 
             <div class="grid-2">
@@ -646,9 +607,6 @@
                             <input type="number" id="set-longevery" min="2" max="8" value="4">
                         </label>
                     </div>
-                    <p class="paper-hint flat" style="margin-top:6px;">
-                        单次专注时长在开始前选（点圆盘就会弹），选完记住，这里不再重复设。
-                    </p>
 
                     <label class="field" style="margin-top:14px;">
                         <span>统计口径</span>
@@ -683,12 +641,7 @@
                         <input type="number" id="set-sedentary-min" min="20" max="180" value="60">
                     </label>
                     <p class="paper-hint flat" style="margin-top:6px;">
-                        计时只在「没在专注、也不在休息」的时候走：一开始专注就暂停，
-                        一场结束进入休息时归零——那正好是起身的时机。
-                    </p>
-                    <p class="paper-hint flat" style="margin-top:4px;">
-                        所以它和成就里的「长坐一场 90 分钟」不冲突：那 90 分钟你在做事，
-                        中途不打断你；这条提醒管的是专注之外，你连着坐了多久。
+                        一开始专注就暂停计时，进入休息时归零。
                     </p>
 
                     <p class="card-sub">分心时怎么提醒你（四条通道各自可关）</p>
@@ -792,8 +745,7 @@
                         <span id="bg-photo-tip" class="meta"></span>
                     </div>
                     <p class="paper-hint flat" style="margin-top:4px;">
-                        会缩到 1920 像素宽存进本机（不联网、不上传），铺满窗口。
-                        上面那层「压暗」是为了让字看得清——压得越多，图片越淡。
+                        存本机、不上传；压暗越多，图越淡。
                     </p>
                     <label class="field" style="margin-top:8px;">
                         <span>图片压暗 <b id="bg-dim-val">55</b>%</span>
@@ -829,10 +781,6 @@
                 <div class="btn-group" style="margin-top:14px;">
                     <button class="mini-btn" onclick="previewPhase()">看一眼别的时段</button>
                 </div>
-                <p class="paper-hint flat" style="margin-top:8px;">
-                    「完整动效」关掉后，卡片不跟随鼠标倾斜、按钮不再吸附，动画时长压到 0.12 秒。
-                    低配机器或者觉得晃眼时关掉它。
-                </p>
             </div>
 
             <div class="card">
@@ -859,7 +807,7 @@
                     </select>
                 </div>
                 <p class="paper-hint flat" style="margin-top:6px;" id="lang-hint">
-                    切换后整个界面会重新加载一次。数据、记录都不受影响。
+                    切换后界面刷新一次，数据不受影响。
                 </p>
 
                 <!-- 数据在哪、版本多少。交付给别人时这两句是必须能答上来的，
@@ -870,8 +818,7 @@
                     <button class="mini-btn" onclick="openDataDir()">打开数据目录</button>
                 </div>
                 <p class="paper-hint flat" style="margin-top:6px;">
-                    所有记录都在这个文件夹里，不联网、不上传。换电脑时把整个文件夹拷过去，
-                    或者用上面「数据看板」里的导出 JSON。
+                    换电脑时把整个文件夹拷过去即可。
                 </p>
 
                 <p class="card-sub" style="margin-top:16px;">退出</p>
@@ -880,14 +827,14 @@
                     <button class="mini-btn" onclick="hideToTray()">收进托盘</button>
                 </div>
                 <p class="paper-hint flat" style="margin-top:6px;">
-                    点窗口右上角的 × 也会问一次。收进托盘后程序仍在跑，日程提醒和计时都不停。
+                    × 也会问一次；收进托盘后计时和提醒都不停。
                 </p>
             </div>
         </div>
 
         <!-- ================= 课程表 ================= -->
         <div id="tab-timetable" class="tab-pane">
-            <h2>课程表 · 自己填，不联网</h2>
+            <h2>课程表</h2>
 
             <div class="card">
                 <h3><span id="tt-title">本周课表</span></h3>
@@ -907,7 +854,7 @@
                 <p id="tt-week-hint" style="font-size:12.5px;color:var(--ink-2);margin:10px 0 12px;"></p>
                 <div id="tt-grid" class="tt-grid"></div>
                 <p style="font-size:12px;color:var(--ink-3);margin-top:10px;">
-                    只在本机，不上传。填了它，推荐「高效时段」时会避开你正在上课的时间。
+                    填了它，「高效时段」会避开你正在上课的时间。
                 </p>
             </div>
 
@@ -917,9 +864,7 @@
             <div class="card" id="event-card">
                 <h3>日程与截止 <span id="event-count"></span></h3>
                 <p style="font-size:12px;color:var(--ink-3);line-height:1.9;margin-bottom:12px;">
-                    课表管每周重复的课，这里管一次性的事：交作业、报名截止、约人、还书。
-                    <b>填了时间</b>就是截止时刻；<b>只填日期</b>按全天算，截止到 23:59。
-                    什么时候提醒由下面两格定：提前几天、那天几点。</p>
+                    只填日期按全天算，截止 23:59；填了时间就是截止时刻。</p>
 
                 <div class="event-form">
                     <input type="text" id="ev-title" class="guofeng-input"
@@ -957,9 +902,8 @@
             <div class="card">
                 <h3>导入 .ics 课表文件</h3>
                 <p style="font-size:12px;color:var(--ink-3);line-height:1.9;margin-bottom:10px;">
-                    <strong>不接账号、不联网、不要密码。</strong>有 .ics 文件就选文件（手机日历、第三方课表导出的都行），
-                    没有就用下面那张粘贴卡。<br>
-                    节次按武大作息排（13 节，早八 8:00，晚课到 20:55）；别的学校对不上，用下面那张表手填。
+                    有 .ics 就选文件，没有就用下面那张粘贴卡。
+                    节次按武大作息排（13 节，早八 8:00，晚课到 20:55），别的学校用下面的表手填。
                 </p>
                 <div class="btn-group">
                     <button onclick="pickICSFile()">选择 .ics 文件</button>
@@ -972,23 +916,18 @@
             <div class="card">
                 <h3>从教务课表页拉全学期 <span class="tt-tag">武大 · 推荐</span></h3>
                 <p style="font-size:12px;color:var(--ink-3);line-height:1.9;margin-bottom:10px;">
-                    在课表页跑一段脚本，把<b>全学期</b>的课拉下来——分段授课、单双周都能分开。
-                    不接账号、不要密码：脚本在你自己浏览器里跑，应用只接收最后那份结果。
+                    脚本在你自己的浏览器里跑，把全学期的课拉下来，分段授课、单双周都能分开。应用只接收最后那份结果。
                 </p>
 
                 <details style="margin-bottom:12px;">
                     <summary style="font-size:13px;color:var(--ink-2);cursor:pointer;">三步操作（点开看）</summary>
                     <ol style="font-size:12px;color:var(--ink-3);line-height:2.1;margin:10px 0 0 18px;padding:0;">
-                        <li>点上面的<b>「打开教务系统」</b>（用你自己的浏览器，登录状态还是你的），登录后进「课表」，<b>翻到有课的那一周</b>（脚本靠这周的格子读「这课连上几节」）</li>
-                        <li>按 <code>F12</code> → 切到 <b>Console</b> 面板，粘贴脚本，回车。会打印进度和已用秒数——接口一次给整周时十几秒，只给一天时按天拉 126 次，校园网要几十秒</li>
-                        <li>回来点「粘贴结果并解析」；如果它提示「已生成课表文件」，就点「选文件导进来」，或者把下载的文件直接拖到下面的粘贴框里</li>
+                        <li>点下面的「打开教务系统」，登录后进「课表」，翻到有课的那一周（脚本靠这周的格子读「这课连上几节」）</li>
+                        <li>按 <code>F12</code> → 切到 Console 面板，粘贴脚本，回车。整周一次给完十几秒；只给一天时按天拉 126 次，要几十秒</li>
+                        <li>回来点「粘贴结果并解析」；如果它提示「已生成课表文件」，就点「选文件导进来」</li>
                     </ol>
                     <p style="font-size:12px;color:var(--ink-3);margin-top:8px;line-height:1.9;">
-                        第一次往 Console 粘贴会被拦，按提示手动敲一次「允许粘贴」（中文，不加引号）再粘。<br>
-                        剪贴板只在这两种情况下能用：Console 有焦点、脚本没跑太久。所以脚本跑完
-                        多半会改成<b>下载一个文件</b>——那条路不需要任何权限，最稳。<br>
-                        万一提示「有 N 次请求失败」，说明那几天可能缺课，直接再跑一次；提示
-                        「这几门课页面上没有对应的块」，把那门课所在的周翻出来再跑一遍。
+                        第一次粘贴会被拦，按提示手动敲一次「允许粘贴」再粘。提示「有 N 次请求失败」说明那几天可能缺课，再跑一次即可。
                     </p>
                 </details>
 
@@ -1010,8 +949,7 @@
                 <div class="card">
                     <h3>从教务系统粘贴</h3>
                     <p style="font-size:12px;color:var(--ink-3);line-height:1.9;margin-bottom:8px;">
-                        <strong>Ctrl+A 全选、Ctrl+C 复制</strong>，整段粘进来。格式乱了也能认，
-                        解析完先给你看一眼，对得上再导入。
+                        Ctrl+A 全选、Ctrl+C 复制，整段粘进来，格式乱了也能认。
                     </p>
                     <textarea id="tt-paste" class="tt-textarea" rows="9" spellcheck="false"
                         ondragover="event.preventDefault();" ondrop="onTtDrop(event)"

@@ -66,7 +66,7 @@ app.whenReady().then(async () => {
     await win.webContents.executeJavaScript(`
         const m = document.getElementById('stayup-modal');
         if (m) m.style.display = 'none';
-        const TABS = ['tab-module1', 'tab-module2', 'tab-module4', 'tab-module5', 'tab-module3'];
+        const TABS = ['tab-module1', 'tab-module2', 'tab-module4', 'tab-module5', 'tab-timetable', 'tab-settings'];
         switchTab(TABS[${TAB}], document.querySelectorAll('.nav-btn')[${TAB}]);
         window.scrollTo(0, 0);
     `);

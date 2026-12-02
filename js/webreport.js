@@ -97,7 +97,8 @@
         if (!box) return;
 
         if (!items.length) {
-            box.innerHTML = '<p class="empty-tip">开始一次专注后，这里会出现今天专注期间上过的网站。没开始时一条都不记。</p>';
+            const tip = '专注期间上过的网站会出现在这里。';
+            box.innerHTML = '<p class="empty-tip">' + (window.I18N ? I18N.t(tip) : tip) + '</p>';
             return;
         }
 

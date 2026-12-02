@@ -158,9 +158,9 @@ function renderRadarExplain(detail) {
     const days = Number(list[0].days) || 7;
     const partial = days < 7;
 
-    box.innerHTML = '<p class="radar-explain-head">' + T('这五个数怎么来的（都看{n}）', { n: win }) + '</p>'
+    box.innerHTML = '<p class="radar-explain-head">' + T('都看{n}', { n: win }) + '</p>'
         + (partial
-            ? '<p class="radar-explain-note">' + T('还没攒满 7 天，先按实际用的 {n} 天算。攒满之后自动换成近 7 天，分数会跟着变，不是坏了。', { n: days }) + '</p>'
+            ? '<p class="radar-explain-note">' + T('不到 7 天，先按 {n} 天算。', { n: days }) + '</p>'
             : '')
         + list.map((d) => '<div class="radar-row">'
             + '<span class="radar-row-name">' + d.name + '</span>'
@@ -475,7 +475,7 @@ function setupHost() {
             const okF = !!(st && st.focus);
             const okB = !!(st && st.break);
             if (okF && okB) {
-                hint.textContent = T('全局快捷键：Ctrl+Alt+F 开始 / 暂停，Ctrl+Alt+B 开始休息。在别的窗口里也能按。');
+                hint.textContent = T('全局快捷键：Ctrl+Alt+F 开始 / 暂停，Ctrl+Alt+B 休息。');
             } else {
                 const bad = [!okF ? 'Ctrl+Alt+F' : '', !okB ? 'Ctrl+Alt+B' : ''].filter(Boolean)
                     .join(window.I18N && I18N.isEnglish() ? ', ' : '、');
@@ -5543,8 +5543,8 @@ function rippleAt(btn, clientX, clientY) {
 // 现在收敛成一个三选一，改完立即生效，只此一处。
 // ---------------------------------------------------------------------------
 const DAYNIGHT_HINT = {
-    auto: '纸色随真实时间走：晨曦偏青、正午偏暖、黄昏偏橙，入夜自动熄灯转暗色。',
-    system: '跟 Windows 的应用模式走：系统深色就熄灯，系统浅色就用日间纸色。在外面改了系统主题，这里立刻跟着变。',
+    auto: '纸色随真实时间走，入夜自动转暗色。',
+    system: '跟 Windows 的深浅色模式走。',
     day: '固定白天的配色。深夜也不再叠加暖色遮罩。',
     night: '暗色主题，整页换成深色底。',
     custom: '自己定纸色和强调色。文字深浅按纸色自动反转，不会出现黑底黑字。',
@@ -5813,8 +5813,8 @@ function syncPaperModeUI() {
         const sec = Monitor.awayThreshold(Store.settings);
         const mins = Math.round(sec / 60);
         hint.innerText = on
-            ? '已开：这一场除娱乐/社交外都不记，本场结束自动关掉。'
-            : `关着时，离开电脑超过 ${mins} 分钟记一次分心（回来一次算一次，不会按分钟累加）。`;
+            ? '已开：这一场除娱乐/社交外都不记。'
+            : `离开电脑超过 ${mins} 分钟记一次分心。`;
     }
 }
 

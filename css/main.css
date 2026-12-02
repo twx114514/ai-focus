@@ -1664,9 +1664,39 @@ body.has-photo {
    窗口不写出来，用户会把 17 和 0 横着比
    ========================================================================== */
 .radar-explain {
-    margin: -4px 0 10px;
+    margin: 0 0 10px;
     border-top: 1px dashed var(--line-soft);
     padding-top: 10px;
+}
+
+/* 折叠壳：收起时只占一行，展开后才是原来那张算式表 */
+.radar-fold {
+    margin: -4px 0 10px;
+}
+
+.radar-fold > summary {
+    font-size: 12px;
+    color: var(--ink-3);
+    cursor: pointer;
+    padding: 4px 0;
+    border-top: 1px dashed var(--line-soft);
+    list-style: none;
+}
+
+.radar-fold > summary::-webkit-details-marker {
+    display: none;
+}
+
+.radar-fold > summary::before {
+    content: '▸ ';
+}
+
+.radar-fold[open] > summary::before {
+    content: '▾ ';
+}
+
+body.charts-empty .radar-fold {
+    display: none;
 }
 
 body.charts-empty .radar-explain {
