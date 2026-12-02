@@ -2617,6 +2617,94 @@ function mondayOfWeek(wk) {
     return d;
 }
 
+/**
+ * 课表最下面那行「事项」（第 1 列标签 + 七列内容）。
+ *
+ * 课是每周重复的，事是一次性的，数据上必须分开存；但看的时候该在一张表上——
+ * 「周五有课没课」和「周五要交什么」本来就是同一个决定的两半。
+ * 事项标题是用户自己写的中文，原样放，不进翻译。
+ *
+ * 单独抽出来是为了能只换这一行。加一条日程就整张表重画的话，正在
+ * 「全部课程」里改节次的那个输入框会被连根拔掉，光标和没提交的数字一起没。
+ */
+function ttAgendaHTML(wk, agendaRow) {
+    const monday = mondayOfWeek(wk);
+    const todayKey = Store.todayKey();
+    const allEv = Store.events().filter((e) => e && /^\d{4}-\d{2}-\d{2}$/.test(String(e.date)));
+
+    // 第 1 列给这一行一个标签。没有标签时，底下那行小字看起来像课表格子
+    // 溢出来的内容；有了标签（事项），才知道那是"每天要交什么"，不是课。
+    let html = `<div class="tt-agenda-label" style="grid-row:${agendaRow};grid-column:1;">${T('事项')}</div>`;
+
+    for (let i = 0; i < 7; i++) {
+        const day = new Date(monday);
+        day.setDate(day.getDate() + i);
+        const key = dateKeyOf(day);
+        const list = allEv.filter((e) => e.date === key).sort((a, b) => {
+            if (!!a.done !== !!b.done) return a.done ? 1 : -1;
+            const at = a.time || '00:00';
+            const bt = b.time || '00:00';
+            return at < bt ? -1 : at > bt ? 1 : 0;
+        });
+
+        const shown = list.slice(0, 3);
+        const items = shown.map((e) => {
+            const cls = 'tt-agenda-item'
+                + (e.done ? ' is-done' : '')
+                + (!e.done && key < todayKey ? ' is-late' : '');
+            const when = e.time ? `<em>${e.time}</em> ` : '';
+            return `<span class="${cls}" title="${escapeHTML((e.time || '全天') + ' ' + e.title)}">${when}${escapeHTML(e.title)}</span>`;
+        }).join('');
+        const more = list.length > shown.length
+            ? `<span class="tt-agenda-more">+${list.length - shown.length}</span>`
+            : '';
+
+        html += `<div class="tt-agenda${key === todayKey ? ' is-today' : ''}"
+            style="grid-row:${agendaRow};grid-column:${i + 2};"
+            ${list.length ? `title="${escapeHTML(list.map((e) => (e.time || '全天') + ' ' + e.title).join('\n'))}"` : ''}
+            >${items}${more}</div>`;
+    }
+    return html;
+}
+
+/** 只重画「事项」那一行。整张表还没画过（或没设学期起点）时退回整表渲染 */
+function renderTtAgenda() {
+    const grid = document.getElementById('tt-grid');
+    if (!grid) return;
+    const label = grid.querySelector('.tt-agenda-label');
+    if (!label) { renderTimetable(); return; }
+
+    const agendaRow = label.style.gridRow;
+    if (!agendaRow) { renderTimetable(); return; }
+
+    const nowWk = Store.currentWeekNo();
+    const wk = ttViewWeek == null ? nowWk : ttViewWeek;
+
+    grid.querySelectorAll('.tt-agenda-label, .tt-agenda').forEach((el) => el.remove());
+    const tmp = document.createElement('div');
+    tmp.innerHTML = ttAgendaHTML(wk, agendaRow);
+    while (tmp.firstChild) grid.appendChild(tmp.firstChild);
+}
+
+/**
+ * 日程改了之后要刷的三块：日程列表、今日简报、课表下面那行事项。
+ * 三处各写一遍必然漏一处（原来就漏了课表），所以只留这一个入口。
+ */
+function refreshEventViews() {
+    renderEvents();
+    renderDailyBrief();
+    renderTtAgenda();
+}
+
+/** 这一天是不是落在正看着的那一周里（加日程后要不要提示「翻周才看得见」） */
+function ttWeekHasDate(wk, dateKey) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateKey))) return true;
+    const d = new Date(String(dateKey) + 'T00:00:00');
+    if (!Number.isFinite(d.getTime())) return true;
+    const diff = Math.round((d - mondayOfWeek(wk)) / 86400000);
+    return diff >= 0 && diff < 7;
+}
+
 function renderTimetable() {
     const grid = document.getElementById('tt-grid');
     const listBox = document.getElementById('tt-list');
@@ -2767,47 +2855,7 @@ function renderTimetable() {
     });
 
     // ---- 每列最下方：那一天的日程事项 ----
-    //
-    // 课是每周重复的，事是一次性的，数据上必须分开存；但看的时候该在一张表上——
-    // 「周五有课没课」和「周五要交什么」本来就是同一个决定的两半。
-    // 事项标题是用户自己写的中文，原样放，不进翻译。
-    const monday = mondayOfWeek(wk);
-    const todayKey = Store.todayKey();
-    const allEv = Store.events().filter((e) => e && /^\d{4}-\d{2}-\d{2}$/.test(String(e.date)));
-    const agendaRow = rows + 2;
-
-    // 第 1 列给这一行一个标签。没有标签时，底下那行小字看起来像课表格子
-    // 溢出来的内容；有了标签（事项），才知道那是"每天要交什么"，不是课。
-    html += `<div class="tt-agenda-label" style="grid-row:${agendaRow};grid-column:1;">${T('事项')}</div>`;
-
-    for (let i = 0; i < 7; i++) {
-        const day = new Date(monday);
-        day.setDate(day.getDate() + i);
-        const key = dateKeyOf(day);
-        const list = allEv.filter((e) => e.date === key).sort((a, b) => {
-            if (!!a.done !== !!b.done) return a.done ? 1 : -1;
-            const at = a.time || '00:00';
-            const bt = b.time || '00:00';
-            return at < bt ? -1 : at > bt ? 1 : 0;
-        });
-
-        const shown = list.slice(0, 3);
-        const items = shown.map((e) => {
-            const cls = 'tt-agenda-item'
-                + (e.done ? ' is-done' : '')
-                + (!e.done && key < todayKey ? ' is-late' : '');
-            const when = e.time ? `<em>${e.time}</em> ` : '';
-            return `<span class="${cls}" title="${escapeHTML((e.time || '全天') + ' ' + e.title)}">${when}${escapeHTML(e.title)}</span>`;
-        }).join('');
-        const more = list.length > shown.length
-            ? `<span class="tt-agenda-more">+${list.length - shown.length}</span>`
-            : '';
-
-        html += `<div class="tt-agenda${key === todayKey ? ' is-today' : ''}"
-            style="grid-row:${agendaRow};grid-column:${i + 2};"
-            ${list.length ? `title="${escapeHTML(list.map((e) => (e.time || '全天') + ' ' + e.title).join('\n'))}"` : ''}
-            >${items}${more}</div>`;
-    }
+    html += ttAgendaHTML(wk, rows + 2);
 
     grid.style.gridTemplateRows = `36px repeat(${rows}, 54px) auto`;
     grid.innerHTML = html;
@@ -4042,25 +4090,27 @@ function addEventFromForm() {
     title.value = '';
     const when = shortDay(ev.date) + ' ' + (ev.time || T('全天'));
     const at = Store.eventRemindAt(ev);
+    // 事项行跟着「正看的那一周」走。加到别的周去，格子当然不动——
+    // 不说一句，人会以为又没加上
+    const wkView = ttViewWeek == null ? Store.currentWeekNo() : ttViewWeek;
+    const offWeek = !ttWeekHasDate(wkView, ev.date);
     const tail = warn
         ? warn
-        : (at ? T('{when} 提醒你。', { when: remindLabel(ev) }) : T('未开提醒。'));
+        : (at ? T('{when} 提醒你。', { when: remindLabel(ev) }) : T('未开提醒。'))
+            + (offWeek ? T('（这条在 {d}，课表翻到那一周才看得见）', { d: shortDay(ev.date) }) : '');
     say(T('已加入：{when}。', { when }) + tail, !!warn);
     onEventRemindTimeChange();
-    renderEvents();
-    renderDailyBrief();
+    refreshEventViews();
 }
 
 function toggleEventDone(id, el) {
     Store.updateEvent(id, { done: !!(el && el.checked) });
-    renderEvents();
-    renderDailyBrief();
+    refreshEventViews();
 }
 
 function removeEventById(id) {
     Store.removeEvent(id);
-    renderEvents();
-    renderDailyBrief();
+    refreshEventViews();
 }
 
 /**

@@ -451,6 +451,7 @@ window.I18N_EN = {
     "已加入：{when}。": "Added: {when}. ",
     "{when} 提醒你。": "It will remind you {when}.",
     "未开提醒。": "No reminder set.",
+    "（这条在 {d}，课表翻到那一周才看得见）": " (it lands on {d} — switch the timetable to that week to see it)",
     "提醒时刻 {clock} 不早于截止时间 {time}，到点提醒会被跳过。": "The reminder at {clock} is not earlier than the {time} deadline, so it will be skipped.",
 
     // ---- 设置页零散 -------------------------------------------------------
