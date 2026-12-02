@@ -748,6 +748,45 @@ html[lang="en-US"] .focus-text {
     flex-shrink: 0;
 }
 
+/* 预估分钟数：看起来是灰色小字，但点得动。
+   不加按钮样式、不加边框——任务行上多一个方块按钮，比"看不出能点"更吵；
+   用 hover 时的虚下划线交代可点，这是这一行里最轻的写法 */
+.task-est {
+    background: none;
+    border: 0;
+    padding: 0 2px;
+    font-family: inherit;
+    cursor: pointer;
+    border-bottom: 1px dashed transparent;
+    transition: border-color 0.15s, color 0.15s;
+}
+
+.task-est:hover {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+}
+
+.task-est-input {
+    width: 58px;
+    padding: 2px 4px;
+    font-size: 12px;
+    font-family: inherit;
+    text-align: center;
+    color: var(--ink-1);
+    background: var(--paper-2, #fff);
+    border: 1px solid var(--accent);
+    border-radius: 3px;
+    outline: none;
+}
+
+/* 那对上下小箭头在 58px 宽里会把数字挤掉一半，而且这里也点不到「上下一格」
+   的实际意义——估时是打字给出的，不是拨出来的 */
+.task-est-input::-webkit-outer-spin-button,
+.task-est-input::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
 .task-ops {
     display: flex;
     gap: 4px;

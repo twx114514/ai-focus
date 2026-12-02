@@ -1774,6 +1774,24 @@ function taskStats() {
     return { open: open.length, minutes, doneToday, planned: Store.planIds().length };
 }
 
+function renderTaskSummary() {
+    const sumEl = document.getElementById('task-summary');
+    if (!sumEl) return;
+    const st = taskStats();
+    if (!st.open) {
+        // 全清空时只说一句「今天做了几件」。写「未完成 0 件」是废话
+        sumEl.innerHTML = st.doneToday ? `<span>${T('今天完成 {n} 件。', { n: st.doneToday })}</span>` : '';
+        return;
+    }
+    const folded = st.planned > 0 && !taskTreeExpanded;
+    sumEl.innerHTML = `<span>${T('未完成 {n} 件', { n: `<b>${st.open}</b>` })} · ${T('合计 {time}', { time: `<b>${fmtMinutes(st.minutes)}</b>` })}`
+        + (st.doneToday ? `<em>${T('今天完成 {n} 件', { n: st.doneToday })}</em>` : '')
+        + `</span>`
+        + (st.planned > 0
+            ? `<button type="button" class="mini-btn" onclick="toggleTaskTree()">${folded ? T('展开全部') : T('收起来')}</button>`
+            : '');
+}
+
 function renderTaskTree() {
     const box = document.getElementById('task-tree');
     if (!box) return;
@@ -1782,21 +1800,7 @@ function renderTaskTree() {
     const planIds = Store.planIds();
     const st = taskStats();
 
-    const sumEl = document.getElementById('task-summary');
-    if (sumEl) {
-        if (!st.open) {
-            // 全清空时只说一句「今天做了几件」。写「未完成 0 件」是废话
-            sumEl.innerHTML = st.doneToday ? `<span>${T('今天完成 {n} 件。', { n: st.doneToday })}</span>` : '';
-        } else {
-            const folded = st.planned > 0 && !taskTreeExpanded;
-            sumEl.innerHTML = `<span>${T('未完成 {n} 件', { n: `<b>${st.open}</b>` })} · ${T('合计 {time}', { time: `<b>${fmtMinutes(st.minutes)}</b>` })}`
-                + (st.doneToday ? `<em>${T('今天完成 {n} 件', { n: st.doneToday })}</em>` : '')
-                + `</span>`
-                + (st.planned > 0
-                    ? `<button type="button" class="mini-btn" onclick="toggleTaskTree()">${folded ? T('展开全部') : T('收起来')}</button>`
-                    : '');
-        }
-    }
+    renderTaskSummary();
 
     if (tree.length === 0) {
         box.innerHTML = '<p class="empty-tip">' + T('还没有任务。上面输入目标，点「加入任务树」或「一键拆解」。') + '</p>';
@@ -1812,7 +1816,8 @@ function renderTaskTree() {
                 <input type="checkbox" ${done ? 'checked' : ''} onchange="toggleTask('${n.id}', this.checked)">
                 <span class="${done ? 'task-done' : ''}">${escapeHTML(n.title)}</span>
             </label>
-            <span class="task-meta">${n.estMin}′</span>
+            <button type="button" class="task-meta task-est" title="${T('点击改预估时长')}"
+                    onclick="editTaskEst('${n.id}', this)">${n.estMin}′</button>
             <span class="task-ops">
                 <button type="button" title="以此为目标开始专注" onclick="pickTask('${n.id}')">专注</button>
                 <button type="button" class="${inPlan ? 'is-plan' : ''}" title="${inPlan ? '移出今日三件事' : '加入今日三件事'}"
@@ -1842,6 +1847,70 @@ function renderTaskTree() {
     }
 
     box.innerHTML = walk(tree);
+}
+
+// 任务行上那个「30′」原来是死数字：只在建任务那一刻写过一次，之后再没有
+// 任何入口能改。而它是点「专注」时的默认时长——估错了，就只能每次去圆盘
+// 里重新挑一遍，或者干脆把任务删了重加。
+//
+// 所以就地改：点一下变成输入框，回车或点别处保存，Esc 放弃。不弹窗——
+// 这是「顺手修一个数」，弹窗要移视线、要关窗，成本比改数字本身还高。
+//
+// 提交时不整树重画，只把那个 input 换回按钮 + 单独刷「合计」那一行：
+// 整树重画会把用户正要点的那个「专注」按钮换成新节点，鼠标抬起时落在
+// 新节点上，这一下点击就丢了。改个数字顺手吃掉一次点击，比不能改更烦。
+function makeEstButton(id, minutes) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'task-meta task-est';
+    b.title = T('点击改预估时长');
+    b.textContent = `${minutes}′`;
+    b.onclick = () => editTaskEst(id, b);
+    return b;
+}
+
+function editTaskEst(id, btn) {
+    const t = Store.data.tasks.find((x) => x.id === id);
+    if (!t || (btn && btn.dataset.editing === '1')) return;
+
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.className = 'task-est-input';
+    input.min = '5';
+    input.max = '600';
+    input.step = '5';
+    input.value = String(t.estMin);
+    input.title = T('5–600 分钟，回车保存');
+    if (!btn) return;
+    btn.dataset.editing = '1';
+    btn.replaceWith(input);
+    input.focus();
+    input.select();
+
+    // 回车会先把焦点挪走，blur 紧跟着来；点别处又会先来一次 pointerdown。
+    // 三条路都通到这里来，不用这个开关就会写两遍
+    let settled = false;
+    const commit = (save) => {
+        if (settled) return;
+        settled = true;
+        document.removeEventListener('pointerdown', away, true);
+        const raw = Number(input.value);
+        // 不夹取、只认区间：把 3 悄悄改成 5 等于替他决定，他下次还会输 3
+        const changed = save && raw >= 5 && raw <= 600;
+        if (changed) Store.updateTask(id, { estMin: Math.round(raw) });
+        const cur = (Store.data.tasks.find((x) => x.id === id) || t).estMin;
+        const again = makeEstButton(id, cur);
+        if (input.parentNode) input.replaceWith(again);
+        renderTaskSummary();
+    };
+    // blur 在个别环境（离屏窗口、程序化 blur）不派发，点别处这条得自己兜住
+    const away = (e) => { if (e.target !== input) commit(true); };
+    document.addEventListener('pointerdown', away, true);
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); commit(true); }
+        else if (e.key === 'Escape') { e.preventDefault(); commit(false); }
+    });
+    input.addEventListener('blur', () => commit(true));
 }
 
 // ---------------------------------------------------------------------------
@@ -2079,13 +2148,49 @@ function breakdownHTML(parsed) {
     return html;
 }
 
+// 「预估时长」原来只把模型那段话弹出来就完了：它给出的数字落不到任何地方，
+// 看完还得自己去圆盘里重挑一遍。这里补最后一步——把回答里的分钟数认出来，
+// 输入框里正好是树上某条任务的名字时，给一个「记到这条」的按钮。
+function parseEstimatedMinutes(text) {
+    const m = String(text || '').match(/(\d{1,3})\s*(?:分钟|分|min|′|')/i);
+    if (!m) return null;
+    const n = Math.round(Number(m[1]));
+    return n >= 5 && n <= 600 ? n : null;
+}
+
+function findTaskByTitle(title) {
+    const key = String(title || '').trim();
+    if (!key) return null;
+    const hits = (Store.data.tasks || []).filter((t) => String(t.title || '').trim() === key);
+    // 两条同名就不猜是哪一条——宁可让他去任务行上点那个数字
+    return hits.length === 1 ? hits[0] : null;
+}
+
+function applyEstimate(id, mins) {
+    const t = Store.updateTask(id, { estMin: mins });
+    closeModal();
+    renderTaskTree();
+    const box = document.getElementById('ai-result-box');
+    if (box && t) box.innerHTML = `<div class="task-hint">${T('「{name}」的预估改成 {n} 分钟。点「专注」就按这个时长开始。', { name: escapeHTML(t.title), n: mins })}</div>`;
+}
+
 async function aiEstimate() {
     const input = document.getElementById('task-input');
     const val = input ? input.value.trim() : '';
     if (!val) { needTaskInput(); return; }
     showModal(T('预估时长'), T('正在估算…'));
     try {
-        showModal(T('预估时长'), formatAIReply(await aiEstimateTask(val)));
+        const text = await aiEstimateTask(val);
+        const mins = parseEstimatedMinutes(text);
+        const target = findTaskByTitle(val);
+        let extra = '';
+        if (mins && target) {
+            extra = `<div style="margin-top:12px;"><button class="mini-btn"
+                onclick="applyEstimate('${target.id}', ${mins})">${T('记到「{name}」：{n}′', { name: escapeHTML(target.title), n: mins })}</button></div>`;
+        } else if (mins) {
+            extra = `<div style="margin-top:12px;font-size:12px;color:var(--ink-3);">${T('把这条加进任务树，就能把这个数记上去。')}</div>`;
+        }
+        showModal(T('预估时长'), formatAIReply(text) + extra);
     } catch (e) {
         showModal(T('预估时长'), formatAIError(e));
     }

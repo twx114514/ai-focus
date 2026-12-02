@@ -69,7 +69,7 @@ window.I18N_EN = {
     "今日三件事": "Today's three",
     "（在任务行点「今」加入，最多三件）": "(click Today on a task, up to three)",
     "任务树": "Task tree",
-    "（点「专注」选为本次目标，点 ＋ 加子任务）": "(click Focus to set as this session's goal, + to add a subtask)",
+    "（点「专注」开做，点分钟数改预估，点 ＋ 加子任务）": "(click Focus to start, click the minutes to change the estimate, + to add a subtask)",
     "还没有任务。上面输入目标，点「加入任务树」或「一键拆解」。": "No tasks yet. Type a goal above, then add it or break it down.",
     "情绪与状态干预": "Mood & state",
     "焦虑呼吸引导": "Breathing guide",
@@ -941,6 +941,11 @@ window.I18N_EN = {
     "现在没在专注": "No session running",
     "手动记的分心要挂在某一场上，所以只在计时期间有用。现在没有正在进行的专注。": "A manual distraction has to attach to a session, so it only helps while the timer runs. Nothing is running now.",
     "已保存 · {h}:{m}": "Saved · {h}:{m}",
+    "点击改预估时长": "Click to change the estimate",
+    "5–600 分钟，回车保存": "5–600 minutes, Enter to save",
+    "记到「{name}」：{n}′": "Apply to \"{name}\": {n}′",
+    "把这条加进任务树，就能把这个数记上去。": "Add this task to the tree first, then you can apply this number.",
+    "「{name}」的预估改成 {n} 分钟。点「专注」就按这个时长开始。": "Estimate for \"{name}\" is now {n} minutes. Focus starts with it.",
 
     // ---- 界面文案精简（2026-12-02）--------------------------------------
     "课程表": "Timetable",
