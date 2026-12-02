@@ -491,12 +491,18 @@
     // -----------------------------------------------------------------------
     // 任务（树形）
     // -----------------------------------------------------------------------
-    function addTask({ title, parentId = null, estMin = 25, subject = 'general' } = {}) {
+    // estMin 可以是 null：null 就是「没估过」，不是「0 分钟」，也不是「25 分钟」。
+    //
+    // 原来这里默认 25，界面上那个「25′」看起来像算出来的，其实是写死的。
+    // 拿它去开专注更糟：用户点「专注」就按 25 起，等于程序替他估了一个他
+    // 从没给过的数。没有依据的数字比没有数字更可疑，所以宁可留空。
+    function addTask({ title, parentId = null, estMin = null, subject = 'general' } = {}) {
+        const n = Number(estMin);
         const t = {
             id: uid(),
             title: String(title || '').trim() || '未命名任务',
             parentId,
-            estMin: Number(estMin) || 25,
+            estMin: Number.isFinite(n) && n > 0 ? Math.round(n) : null,
             subject,
             status: 'todo',            // todo | doing | done
             createdAt: new Date().toISOString(),

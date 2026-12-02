@@ -766,6 +766,13 @@ html[lang="en-US"] .focus-text {
     border-bottom-color: var(--accent);
 }
 
+/* 没估过：比「30′」更淡一点，但不是灰到看不见——它是这一行里唯一还能填的格子。
+   不写成「0′」：0 分钟是一个结论，「没估」不是结论 */
+.task-est.is-unknown {
+    color: #b6ad9e;
+    border-bottom-color: #cfc8bb;
+}
+
 .task-est-input {
     width: 58px;
     padding: 2px 4px;

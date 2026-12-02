@@ -34,9 +34,9 @@ app.whenReady().then(async () => {
         switchTab('tab-module1', [...document.querySelectorAll('.nav-btn')].find(b=>(b.getAttribute('onclick')||'').includes('tab-module1')));
         const add = (title, est) => Store.addTask({ title, estMin: est });
         add('做第三章 1–5 题', 45);
-        const p = add('写完物理实验报告', 90);
-        add('整理电路实验数据', 30);
-        add('读《信号与系统》第 2 章', 20);   // 子任务占位，让层级看得出
+        add('写完物理实验报告', 90);
+        add('整理电路实验数据');              // 没估过：显示「未估」
+        add('读《信号与系统》第 2 章');
         renderTaskTree();
         return document.querySelectorAll('#task-tree .task-est').length;
     })()`);

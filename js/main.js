@@ -1670,7 +1670,7 @@ function similarTask(title) {
 function applySimilarEstimate(newId, oldId) {
     const from = Store.data.tasks.find((x) => x.id === oldId);
     const to = Store.data.tasks.find((x) => x.id === newId);
-    if (!from || !to) return;
+    if (!from || !to || !from.estMin) return;
     to.estMin = from.estMin;
     Store.save();
     renderTaskTree();
@@ -1700,7 +1700,9 @@ function addTaskFromInput() {
         title,
         parentId: selectedTaskId || null,
         subject: select ? select.value : 'general',
-        estMin: Store.settings.focusMin,
+        // 不传 estMin：他还没估过，界面上就写「未估」。
+        // 早先这里塞 settings.focusMin（后来又变成 5 分钟那档），
+        // 等于拿"上次坐了多久"冒充"这件事要多久"
     });
     if (input) input.value = '';
     selectedTaskId = null;
@@ -1717,7 +1719,8 @@ function addTaskFromInput() {
     if (vague) hints.push(`<div class="task-hint">${vague}</div>`);
 
     const sim = similarTask(title);
-    if (sim && sim.task.id !== t.id) {
+    // 老任务自己也没估过时，这条提示等于教人把一个「空」沿用过来
+    if (sim && sim.task.estMin && sim.task.id !== t.id) {
         hints.push(`<div>上次做过类似的：<b>${escapeHTML(sim.task.title)}</b>（预估 ${sim.task.estMin}′）
             <button class="mini-btn" style="margin-left:8px;"
                 onclick="applySimilarEstimate('${t.id}','${sim.task.id}')">沿用它的预估</button></div>`);
@@ -1766,12 +1769,15 @@ function taskStats() {
     const all = Store.data.tasks;
     const open = all.filter((t) => t.status !== 'done');
     const hasChild = new Set(all.filter((t) => t.parentId).map((t) => t.parentId));
-    const minutes = open.filter((t) => !hasChild.has(t.id))
-        .reduce((s, t) => s + (Number(t.estMin) || 25), 0);
+    // 只把「估过的」加进去。把未估的按 25 硬凑，合计就变成一个看起来很准、
+    // 其实一半是猜的数字——那比直接写「时长未估」更不严谨
+    const leaves = open.filter((t) => !hasChild.has(t.id));
+    const minutes = leaves.reduce((s, t) => s + (Number(t.estMin) || 0), 0);
+    const unknown = leaves.filter((t) => !Number(t.estMin)).length;
     const today = Store.todayKey();
     const doneToday = all.filter((t) => t.status === 'done'
         && t.doneAt && Store.dayKey(t.doneAt) === today).length;
-    return { open: open.length, minutes, doneToday, planned: Store.planIds().length };
+    return { open: open.length, minutes, unknown, doneToday, planned: Store.planIds().length };
 }
 
 function renderTaskSummary() {
@@ -1784,8 +1790,13 @@ function renderTaskSummary() {
         return;
     }
     const folded = st.planned > 0 && !taskTreeExpanded;
-    sumEl.innerHTML = `<span>${T('未完成 {n} 件', { n: `<b>${st.open}</b>` })} · ${T('合计 {time}', { time: `<b>${fmtMinutes(st.minutes)}</b>` })}`
+    const timePart = st.minutes
+        ? T('合计 {time}', { time: `<b>${fmtMinutes(st.minutes)}</b>` })
+        : T('时长未估');
+    sumEl.innerHTML = `<span>${T('未完成 {n} 件', { n: `<b>${st.open}</b>` })} · ${timePart}`
         + (st.doneToday ? `<em>${T('今天完成 {n} 件', { n: st.doneToday })}</em>` : '')
+        // 全都未估时只留前面那句「时长未估」，再说一遍「N 件还没估」是废话
+        + (st.minutes && st.unknown ? `<em>${T('{n} 件还没估时长', { n: st.unknown })}</em>` : '')
         + `</span>`
         + (st.planned > 0
             ? `<button type="button" class="mini-btn" onclick="toggleTaskTree()">${folded ? T('展开全部') : T('收起来')}</button>`
@@ -1816,8 +1827,9 @@ function renderTaskTree() {
                 <input type="checkbox" ${done ? 'checked' : ''} onchange="toggleTask('${n.id}', this.checked)">
                 <span class="${done ? 'task-done' : ''}">${escapeHTML(n.title)}</span>
             </label>
-            <button type="button" class="task-meta task-est" title="${T('点击改预估时长')}"
-                    onclick="editTaskEst('${n.id}', this)">${n.estMin}′</button>
+            <button type="button" class="task-meta task-est${n.estMin ? '' : ' is-unknown'}"
+                    title="${n.estMin ? T('点击改预估时长') : T('点击填预估时长')}"
+                    onclick="editTaskEst('${n.id}', this)">${n.estMin ? n.estMin + '′' : T('未估')}</button>
             <span class="task-ops">
                 <button type="button" title="以此为目标开始专注" onclick="pickTask('${n.id}')">专注</button>
                 <button type="button" class="${inPlan ? 'is-plan' : ''}" title="${inPlan ? '移出今日三件事' : '加入今日三件事'}"
@@ -1862,9 +1874,9 @@ function renderTaskTree() {
 function makeEstButton(id, minutes) {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'task-meta task-est';
-    b.title = T('点击改预估时长');
-    b.textContent = `${minutes}′`;
+    b.className = 'task-meta task-est' + (minutes ? '' : ' is-unknown');
+    b.title = minutes ? T('点击改预估时长') : T('点击填预估时长');
+    b.textContent = minutes ? `${minutes}′` : T('未估');
     b.onclick = () => editTaskEst(id, b);
     return b;
 }
@@ -1879,8 +1891,9 @@ function editTaskEst(id, btn) {
     input.min = '5';
     input.max = '600';
     input.step = '5';
-    input.value = String(t.estMin);
-    input.title = T('5–600 分钟，回车保存');
+    input.value = t.estMin ? String(t.estMin) : '';
+    input.placeholder = '—';
+    input.title = T('5–600 分钟，回车保存；留空表示还没估');
     if (!btn) return;
     btn.dataset.editing = '1';
     btn.replaceWith(input);
@@ -1894,10 +1907,15 @@ function editTaskEst(id, btn) {
         if (settled) return;
         settled = true;
         document.removeEventListener('pointerdown', away, true);
-        const raw = Number(input.value);
+        const text = String(input.value).trim();
+        const raw = Number(text);
         // 不夹取、只认区间：把 3 悄悄改成 5 等于替他决定，他下次还会输 3
-        const changed = save && raw >= 5 && raw <= 600;
-        if (changed) Store.updateTask(id, { estMin: Math.round(raw) });
+        const inRange = text !== '' && raw >= 5 && raw <= 600;
+        const cleared = text === '';
+        // 清空是明确的意思（「我还没估」），要写回 null；
+        // 但没动过就点走时值是原来的，不算清空
+        if (save && inRange) Store.updateTask(id, { estMin: Math.round(raw) });
+        else if (save && cleared && t.estMin) Store.updateTask(id, { estMin: null });
         const cur = (Store.data.tasks.find((x) => x.id === id) || t).estMin;
         const again = makeEstButton(id, cur);
         if (input.parentNode) input.replaceWith(again);
@@ -2026,8 +2044,11 @@ function pickTask(id) {
 
     // 按钮写的是「以此为目标开始专注」，那就真的开始。
     // 原来只把标题填进输入框，用户还得自己去点圆环——中间那一步毫无理由。
-    // 时长默认取任务的预估分钟数，不用再跑一趟设置页。
-    startPomodoro(null, { taskId: id, minutes: t.estMin });
+    // 估过的就按预估起；没估过不猜，交给确认框里的默认值（用户在那里还能改）。
+    // 猜一个数写回任务更糟：下次他会以为那是自己估的
+    const opts = { taskId: id };
+    if (t.estMin) opts.minutes = t.estMin;
+    startPomodoro(null, opts);
 }
 
 function setParent(id) {
@@ -2106,8 +2127,10 @@ function commitBreakdown() {
     const p = pendingBreakdown;
     if (!p || !p.steps.length) return;
 
-    const parent = Store.addTask({ title: p.title, subject: p.subject, estMin: p.steps.length * 25 });
-    p.steps.forEach((l) => Store.addTask({ title: l, parentId: parent.id, subject: p.subject, estMin: 25 }));
+    // 拆出来的步骤只有标题，模型没给每条要多久。原来一律写 25，
+    // 八条步骤就凭空出现「合计 3 小时 20 分」——那是编的，不是估的
+    const parent = Store.addTask({ title: p.title, subject: p.subject });
+    p.steps.forEach((l) => Store.addTask({ title: l, parentId: parent.id, subject: p.subject }));
     // 一次进来 1 父 + N 子，收着看不到等于白加
     taskTreeExpanded = true;
     renderTaskTree();
