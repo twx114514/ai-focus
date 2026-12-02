@@ -28,6 +28,12 @@
         playMode: 'list',      // single 单曲循环 | list 列表循环 | once 顺序播完停 | shuffle 随机
         volume: 0.6,           // 0~1
         userPaused: false,     // 用户手动按了暂停。true 时专注开始/切模式不再自动出声
+        // 是否允许出声。只有入定中为 true，出定即 false。
+        //
+        // 加这道闸之前是散的：togglePlay / 下一首 / 切模式各有各的判断，
+        // 结果入定前点播放真的会响。这跟应用自己写的「只在专注中出声」不是一回事。
+        // 现在所有出声路径（_startNoise / _startLocal）都过这一处，谁也别自己判断。
+        active: false,
         _fade: null,
         _urls: [],             // 所有待释放的 objectURL
         onChange: null,        // 列表/曲目变化时通知界面（自动切歌也要刷新）
@@ -37,6 +43,18 @@
             if (typeof this.onChange === 'function') {
                 try { this.onChange(); } catch (e) { console.warn('[声音] 界面刷新出错：', e.message); }
             }
+        },
+
+        /**
+         * 出声的统一闸门：没入定就谁也别响。
+         *
+         * 判断放在这里而不是每个调用点各写一遍，是因为「入定前不该出声」
+         * 这条规则原来散在四处：togglePlay 看 canPlay、setMode 看不看 isFocusing、
+         * 切歌只看 mode。四处各判一次，就一定有一处判漏——这次漏的正是
+         * 「入定前点播放」和「不入定时改音律不生效」。
+         */
+        _mayPlay() {
+            return this.active === true;
         },
 
         /** 拿到或创建 AudioContext。只能在用户手势里调用，否则被挂起 */
@@ -274,7 +292,13 @@
             }
         },
 
-        /** 切换环境音。mode: none | rain | local */
+        /**
+         * 切换环境音。mode: none | rain | local
+         *
+         * 不入定时也允许切：只换状态，不出声（_mayPlay 把关）。
+         * 早先的做法是不入定时整个跳过，结果下一场入定还放着上一场那首，
+         * 用户看到的就是「改了播放方式也没用」。
+         */
         setMode(mode) {
             const changed = mode !== this.mode;
             this.mode = mode;
@@ -283,12 +307,15 @@
             if (changed) this.userPaused = false;
             if (mode !== 'rain') this._stopNoise();
             if (mode !== 'local') this._stopLocal();
-            if (mode === 'rain' && !this.userPaused) this._startNoise();
-            if (mode === 'local' && !this.userPaused) this._startLocal();
+            if (mode === 'rain' && this._mayPlay() && !this.userPaused) this._startNoise();
+            if (mode === 'local' && this._mayPlay() && !this.userPaused) this._startLocal();
         },
 
         /** 专注开始时调用。把当前选择的音律放起来 */
         start() {
+            // 先开闸再判断暂停：这一场就算手动暂停过，闸也得开，
+            // 否则后面点「播放」还是出不了声
+            this.active = true;
             if (this.userPaused) return;      // 手动暂停过的，别偷偷恢复
             if (this.mode === 'rain') this._startNoise();
             else if (this.mode === 'local') this._startLocal();
@@ -296,6 +323,7 @@
 
         /** 专注结束 / 中断时调用。淡出，不是硬切 */
         stop() {
+            this.active = false;
             this._stopNoise();
             this._stopLocal();
             // 一场结束就清掉暂停状态：下一场该正常响。
@@ -326,7 +354,7 @@
          * 而图标不动。界面要的是意图，不是 800 毫秒后的既成事实。
          */
         togglePlay() {
-            if (!this.canPlay) return null;
+            if (!this.canPlay || !this._mayPlay()) return null;
             const want = !this.playing;
             this.userPaused = !want;
             if (want) {
@@ -354,6 +382,7 @@
         // 雨声：白噪音过低通滤波。不用下载音频文件，所以断网也能用
         // -------------------------------------------------------------------
         _startNoise() {
+            if (!this.active) return;          // 没入定，不出声
             const ctx = this._ctx();
             if (!ctx || this.noiseNode || this.volume <= 0) return;
 
@@ -496,7 +525,7 @@
             this._loadCurrent();
 
             // 原来正在放 → 换成新列表接着放
-            if (wasPlaying && this.mode === 'local') this._startLocal();
+            if (wasPlaying && this.mode === 'local' && this._mayPlay()) this._startLocal();
             this._emit();
             return { added: this.playlist.length, names: this.playlist.map((x) => x.name), rejected };
         },
@@ -573,7 +602,9 @@
                 this.index = ((this.index + dir) % n + n) % n;
             }
             this._loadCurrent();
-            if (this.mode === 'local') this._startLocal();
+            // 不入定时换歌只换"选中哪首"，不出声（原来这里直接开播，
+            // 于是入定前点「下一首」也会响）
+            if (this.mode === 'local' && this._mayPlay()) this._startLocal();
             this._emit();
         },
 
@@ -593,7 +624,7 @@
             const wasPlaying = Boolean(this.localAudio && !this.localAudio.paused);
             this.index = idx;
             this._loadCurrent();
-            if (wasPlaying && this.mode === 'local') this._startLocal();
+            if (wasPlaying && this.mode === 'local' && this._mayPlay()) this._startLocal();
             this._emit();
             return true;
         },
@@ -635,7 +666,7 @@
                 // 后面的补上来，停在原位；删的是最后一首就退回上一首
                 this.index = Math.min(i, this.playlist.length - 1);
                 this._loadCurrent();
-                if (wasPlaying && this.mode === 'local') this._startLocal();
+                if (wasPlaying && this.mode === 'local' && this._mayPlay()) this._startLocal();
             } else if (i < this.index) {
                 this.index -= 1;
             }
@@ -661,6 +692,7 @@
         },
 
         _startLocal() {
+            if (!this.active) return;          // 没入定，不出声
             if (!this.localAudio || !this.localAudio.src) return;
             clearInterval(this._fade);
             this.localAudio.volume = 0;

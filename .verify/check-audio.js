@@ -1,11 +1,19 @@
-// 第 29 轮：音乐播放 / 暂停（2026-12-01）
+// 第 34 轮：声音只在入定里出声（2026-12-03）
 //
-// 之前只有「上一首 / 下一首」，没有播放暂停：专注中想接个电话，
-// 要么去设置里把音律切成「万籁俱寂」（回来还得切回去），要么硬听。
+// 报障两句：
+//   ①「入定前就可以暂停或播放」
+//   ②「下次入定前就算调整播放方式还是会延续上一场的播放内容」
 //
-// 这里覆盖的是"意图层"：按钮该显示什么、暂停后会不会被下一场专注
-// 偷偷恢复、切模式时暂停状态怎么处理。真出声不出声取决于系统音频设备，
-// 在离屏窗口里不能当断言。
+// ② 不是播放器记错，是根本没收到通知：onSoundModeChange 里写着
+//   `if (isFocusing) Sound.setMode(mode)`——不入定时只把选择存进 settings，
+//   播放器里还留着上一场的 mode（往往是 local），所以下一场照旧放上一场那首。
+//
+// ① 是同一个病：出声的判断散在 togglePlay / _step / setMode / toggleMusic 四处，
+//   每处各自判断，就必定有一处漏。现在统一走 Sound.active 一道闸：
+//   入定置 true，出定置 false，_mayPlay() 是唯一判据。
+//
+// 这里验的是状态机与界面意图。真出声要靠声卡，离屏窗口里起不来，
+// 所以 _startNoise / _startLocal 换成桩——只记录"谁被叫了"，不验音质。
 //
 // 用法：env -u ELECTRON_RUN_AS_NODE ./node_modules/electron/dist/electron.exe .verify/check-audio.js
 const { app, BrowserWindow } = require('electron');
@@ -37,134 +45,162 @@ app.whenReady().then(async () => {
         window.confirm = function(){ return true; };
         Store.settings.stayupDay = Store.todayKey();
         const sm = document.getElementById('stayup-modal'); if (sm) sm.style.display='none';
-        // 测试期不出声、不念话：这两个在离屏窗口里只会制造噪音
-        if (window.Sound) Sound.volume = 0.6;
         if (typeof speak === 'function') window.speak = function(){};
+
+        // 桩：出声的两个入口只记账，不看声卡
+        window.__calls = [];
+        Sound._startNoise = function(){ window.__calls.push('noise'); this.noiseNode = { fake: 1 }; };
+        Sound._stopNoise  = function(){ window.__calls.push('stop:noise'); this.noiseNode = null; this.noiseGain = null; };
+        Sound._startLocal = function(){ window.__calls.push('local'); this.__localOn = true; };
+        Sound._stopLocal  = function(){ window.__calls.push('stop:local'); this.__localOn = false; };
+
+        // 伪造两首本地音频，不动真文件
+        Sound.playlist = [{ url: 'blob:fake-1', name: 'a.mp3' }, { url: 'blob:fake-2', name: 'b.mp3' }];
+        Sound.index = 0;
+        Sound.userPaused = false;
+        Sound.active = false;
+        Store.settings.soundMode = 'rain';
+        Sound.setMode('rain');
+        document.getElementById('sound-select').value = 'rain';
+        syncSoundControls();
         return 1;
     })()`);
 
-    // ---- 1. 万籁俱寂时按钮不让按 ----
-    const idle = await js(`(function(){
-        Store.settings.soundMode = 'none';
-        if (window.Sound) Sound.setMode('none');
-        syncSoundControls();
+    // ---- A. 入定前：不出声，但选择要真的传到播放器 ----
+    const before = await js(`(function(){
+        window.__calls = [];
+        const sel = document.getElementById('sound-select');
+        sel.value = 'rain';
+        onSoundModeChange(sel);
         const btn = document.getElementById('music-toggle');
-        return {
-            can: Sound.canPlay,
+        const snap = {
+            active: Sound.active,
+            mode: Sound.mode,
+            setting: Store.settings.soundMode,
+            calls: window.__calls.slice(),
+            playing: Sound.playing,
+            toggled: Sound.togglePlay(),
             disabled: btn.disabled,
             text: btn.textContent.trim(),
-            toggled: Sound.togglePlay(),
+            title: btn.title,
         };
+        // 再按一次（模拟绕过灰按钮的路径：快捷键 / 读屏 / 脚本）
+        window.__calls = [];
+        toggleMusic();
+        snap.callsAfterToggleMusic = window.__calls.slice();
+        snap.playingAfterToggleMusic = Sound.playing;
+        return snap;
     })()`);
-    ok('静音模式没有可放的东西', idle.can === false);
-    ok('按钮置灰（按了没反应会让人以为坏了）', idle.disabled === true);
-    ok('按钮显示「播放」', idle.text === '播放', idle.text);
-    ok('没有可放的东西时 togglePlay 返回 null', idle.toggled === null, JSON.stringify(idle.toggled));
+    ok('初始状态不允许出声', before.active === false, before.active);
+    ok('入定前改音律：设置里是听雨', before.setting === 'rain', before.setting);
+    ok('入定前改音律：播放器也跟着切到听雨', before.mode === 'rain', before.mode);
+    // 切模式会先 stop 掉上一路（local → rain 会叫一次 stop:local），那是清场，不算出声；
+    // 这里要盯的是没有任何 start
+    const startsBefore = before.calls.filter((c) => c.indexOf('stop:') !== 0);
+    ok('入定前改音律不出声', startsBefore.length === 0, JSON.stringify(before.calls));
+    ok('入定前 togglePlay 返回 null（没有"放"这回事）', before.toggled === null, JSON.stringify(before.toggled));
+    ok('入定前按钮置灰', before.disabled === true, before.disabled);
+    ok('入定前按钮写「播放」', before.text === '播放', before.text);
+    ok('入定前按钮说明「入定后才播放」', before.title === '入定后才播放', before.title);
+    ok('入定前调 toggleMusic 也不出声', before.callsAfterToggleMusic.length === 0
+        && before.playingAfterToggleMusic === false, JSON.stringify(before.callsAfterToggleMusic));
 
-    // ---- 2. 雨声：能暂停，暂停后不会被 start() 偷偷恢复 ----
-    // 雨声是实时合成的，起没起来取决于有没有可用音频设备。离屏窗口里
-    // 这个前提不成立，所以把"起/停"两个动作换成桩：只验状态机，
-    // 不验声卡。真机上这两个函数就是把 noiseNode 建起来 / 摘掉
-    const rain = await js(`(function(){
-        Sound._startNoise = function(){ this.noiseNode = { fake: true }; };
-        Sound._stopNoise = function(){ this.noiseNode = null; this.noiseGain = null; };
-        Sound.mode = 'rain';
-        Sound.userPaused = false;
-
-        const canPlay = Sound.canPlay;
-        const playingBefore = Sound.playing;        // 还没点：静着
-
-        const first = Sound.togglePlay();           // 第一下：放
-        const playingAfterFirst = Sound.playing;
-        const pausedFlag1 = Sound.userPaused;
-
-        const second = Sound.togglePlay();          // 第二下：停
-        const playingAfterSecond = Sound.playing;
-        const pausedFlag2 = Sound.userPaused;
-
-        // 暂停状态下开始一场专注：不许偷偷响起来
-        Sound.start();
-        const playingAfterStart = Sound.playing;
-
-        syncSoundControls();
+    // ---- B. 入定：这时候才允许出声 ----
+    const inFocus = await js(`(function(){
+        window.__calls = [];
+        reallyStart(5, '静心修习', null);
         const btn = document.getElementById('music-toggle');
-        return {
-            canPlay, playingBefore, first, second, pausedFlag1, pausedFlag2,
-            playingAfterFirst, playingAfterSecond, playingAfterStart,
-            text: btn.textContent.trim(), disabled: btn.disabled,
+        const snap = {
+            focusing: isFocusing,
+            active: Sound.active,
+            calls: window.__calls.slice(),
+            playing: Sound.playing,
+            disabled: btn.disabled,
+            text: btn.textContent.trim(),
         };
+        toggleMusic();                       // 接个电话
+        snap.afterPause = { playing: Sound.playing, text: btn.textContent.trim(), disabled: btn.disabled };
+        toggleMusic();                       // 回来接着听
+        snap.afterResume = { playing: Sound.playing, text: btn.textContent.trim() };
+        return snap;
     })()`);
-    ok('选听雨之后按钮可用', rain.canPlay === true);
-    ok('刚选完还没点：静着', rain.playingBefore === false);
-    ok('点一下 → 进入播放', rain.first === true && rain.playingAfterFirst === true, JSON.stringify(rain.first));
-    ok('再点一下 → 暂停', rain.second === false && rain.playingAfterSecond === false, JSON.stringify(rain.second));
-    ok('暂停后标记 userPaused', rain.pausedFlag2 === true);
-    ok('暂停后 start()（专注开始）不会偷偷恢复', rain.playingAfterStart === false);
-    ok('暂停后按钮显示「播放」、仍然可点', rain.text === '播放' && rain.disabled === false, `${rain.text}/${rain.disabled}`);
+    ok('入定后允许出声', inFocus.active === true, inFocus.active);
+    ok('入定后按选择的音律出声', inFocus.calls.indexOf('noise') >= 0, JSON.stringify(inFocus.calls));
+    ok('入定后按钮可用', inFocus.disabled === false, inFocus.disabled);
+    ok('入定后按钮写「暂停」', inFocus.text === '暂停', inFocus.text);
+    ok('入定时能暂停', inFocus.afterPause.playing === false && inFocus.afterPause.text === '播放',
+        JSON.stringify(inFocus.afterPause));
+    ok('暂停后还能再放', inFocus.afterResume.playing === true, JSON.stringify(inFocus.afterResume));
 
-    // ---- 3. 切模式把手动暂停解掉 ----
-    const reset = await js(`(function(){
-        // 接着上一段：现在处于暂停状态
-        const before = Sound.userPaused;
+    // ---- C. 出定：闸门关掉，按钮回灰 ----
+    const after = await js(`(function(){
+        Sound.userPaused = true;             // 假装这一场是手动暂停收尾的
+        finishPomodoro(true);
+        const btn = document.getElementById('music-toggle');
+        const snap = {
+            focusing: isFocusing,
+            active: Sound.active,
+            playing: Sound.playing,
+            pausedFlag: Sound.userPaused,
+            disabled: btn.disabled,
+            text: btn.textContent.trim(),
+        };
+        window.__calls = [];
+        toggleMusic();
+        snap.callsAfter = window.__calls.slice();
+        return snap;
+    })()`);
+    ok('出定后不允许出声', after.active === false, after.active);
+    ok('出定后已经停了', after.playing === false, after.playing);
+    ok('出定后按钮回到置灰', after.disabled === true, after.disabled);
+    ok('出定后按钮写「播放」', after.text === '播放', after.text);
+    ok('出定后清掉手动暂停（别让下一场莫名其妙哑着）', after.pausedFlag === false, after.pausedFlag);
+    ok('出定后再点播放不出声', after.callsAfter.length === 0, JSON.stringify(after.callsAfter));
+
+    // ---- D. 上一场是本地音频，入定前换成听雨 → 这一场必须放雨声 ----
+    const switched = await js(`(function(){
+        // 场景：上一场放的是本地音频，出定后停在 local
         Store.settings.soundMode = 'local';
         Sound.setMode('local');
-        return { before, after: Sound.userPaused };
-    })()`);
-    ok('换音律模式是「我要听这个」的表态，暂停状态被解除',
-        reset.before === true && reset.after === false, `${reset.before}→${reset.after}`);
+        Sound.__localOn = false;
+        window.__calls = [];
 
-    // ---- 4. 本地音频：空列表不能按；导入后能按 ----
-    const local = await js(`(function(){
-        Sound.clear();
-        const empty = { can: Sound.canPlay, t: Sound.togglePlay() };
+        // 入定前改成听雨
+        const sel = document.getElementById('sound-select');
+        sel.value = 'rain';
+        onSoundModeChange(sel);
+        const modeAfterChange = Sound.mode;
 
-        // 造两首假音频：不读真文件，只为了有列表可点
-        Sound.playlist = [{ url: 'blob:fake-1', name: 'a.mp3' }, { url: 'blob:fake-2', name: 'b.mp3' }];
-        Sound._urls = [];
-        Sound.index = 0;
-        const withList = { can: Sound.canPlay };
-
-        syncSoundControls();
-        const btn = document.getElementById('music-toggle');
-        const out = { empty, withList, disabled: btn.disabled, text: btn.textContent.trim() };
-        Sound.clear();
+        // 下一场
+        window.__calls = [];
+        reallyStart(5, '静心修习', null);
+        const calls = window.__calls.slice();
+        const out = { modeAfterChange, calls, playing: Sound.playing, mode: Sound.mode };
+        finishPomodoro(true);
         return out;
     })()`);
-    ok('本地音频模式、列表为空：按钮不可用', local.empty.can === false && local.withList.can === true);
-    ok('空列表时 togglePlay 也不硬来', local.empty.t === null);
-    ok('有歌之后按钮恢复可点', local.disabled === false, local.disabled);
+    ok('入定前换成听雨：播放器不再停在 local', switched.modeAfterChange === 'rain', switched.modeAfterChange);
+    ok('下一场放的是雨声，不是上一场那首歌',
+        switched.calls.indexOf('noise') >= 0 && switched.calls.indexOf('local') === -1,
+        JSON.stringify(switched.calls));
 
-    // ---- 5. 专注结束的 stop() 清掉暂停状态 ----
-    const stopReset = await js(`(function(){
-        Sound.mode = 'rain';
-        Sound.userPaused = true;
-        Sound.stop();
-        return { paused: Sound.userPaused };
+    // ---- E. 入定前换「下一首」也不许出声 ----
+    const stepping = await js(`(function(){
+        Store.settings.soundMode = 'local';
+        Sound.setMode('local');
+        Sound.__localOn = false;
+        window.__calls = [];
+        Sound.index = 0;
+        nextTrack();
+        const snap = { calls: window.__calls.slice(), index: Sound.index };
+        prevTrack();
+        snap.callsAfterPrev = window.__calls.slice();
+        snap.indexAfterPrev = Sound.index;
+        return snap;
     })()`);
-    ok('一场结束清掉暂停：下一场该正常出声', stopReset.paused === false);
-
-    // ---- 6. 按钮文案跟着状态变（不靠刷新页面） ----
-    const label = await js(`(function(){
-        const btn = document.getElementById('music-toggle');
-        const stub = {
-            mode: 'rain', canPlay: true, playing: true, count: 0, playlist: [], index: 0,
-            onChange: null,
-        };
-        const real = window.Sound;
-        window.Sound = stub;
-        syncSoundControls();
-        const a = { text: btn.textContent.trim(), cls: btn.classList.contains('is-playing') };
-        stub.playing = false;
-        syncSoundControls();
-        const b = { text: btn.textContent.trim(), cls: btn.classList.contains('is-playing') };
-        window.Sound = real;
-        syncSoundControls();
-        return { a, b };
-    })()`);
-    ok('在放的时候按钮写「暂停」并带 is-playing',
-        label.a.text === '暂停' && label.a.cls === true, JSON.stringify(label.a));
-    ok('停着的时候按钮写「播放」',
-        label.b.text === '播放' && label.b.cls === false, JSON.stringify(label.b));
+    ok('入定前点「下一首」不出声', stepping.calls.length === 0, JSON.stringify(stepping.calls));
+    ok('入定前点「下一首」仍然换曲目', stepping.index === 1, stepping.index);
+    ok('入定前点「上一首」也不出声', stepping.callsAfterPrev.length === 0, JSON.stringify(stepping.callsAfterPrev));
 
     const pass = results.filter((r) => r.pass).length;
     console.log('');
@@ -172,6 +208,5 @@ app.whenReady().then(async () => {
     console.log('');
     console.log(`${pass}/${results.length} 通过`);
 
-    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) {}
-    app.exit(pass === results.length ? 0 : 1);
+    app.exit(results.some((r) => !r.pass) ? 1 : 0);
 });

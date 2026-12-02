@@ -1098,6 +1098,7 @@ function reallyStart(minutes, taskName, taskId) {
     if (window.Sound) {
         Sound.chime('in');
         Sound.start();
+        syncSoundControls();   // 入定后播放按钮才可用
     }
 
     tickFocus();
@@ -1185,6 +1186,8 @@ function finishPomodoro(aborted) {
     document.body.classList.remove('is-focusing');
     document.body.classList.remove('is-paused');
     if (window.Sound) { Sound.stop(); Sound.chime('out'); }
+    // 播放/暂停按钮跟着闸一起关：出定后再点它应该是灰的
+    syncSoundControls();
 
     renderAll();
 
@@ -5974,8 +5977,12 @@ function onSoundModeChange(sel) {
     if (!window.Sound) { syncSoundControls(); return; }
     Sound.setVolume(Store.settings.soundVolume == null ? 0.6 : Store.settings.soundVolume);
 
-    // 只在专注中才真的出声。不在专注时切换只记设置，避免笔记本突然响起
-    if (isFocusing) Sound.setMode(mode);
+    // 一定要真的切过去，哪怕现在没入定。
+    // 原来这里是 `if (isFocusing) Sound.setMode(mode)`：不入定时只写进设置，
+    // 播放器里还留着上一场的音律，于是下一场入定照旧放上一场那首——
+    // 用户看到的就是「改了播放方式也没用」。现在出声由 Sound.active 一处把关，
+    // 不入定时切模式只会换状态、不会响。
+    Sound.setMode(mode);
     // 顺序很重要：先 setMode 再刷新，否则按钮上的播放/暂停还是切换前那句
     syncSoundControls();
 }
@@ -5983,6 +5990,11 @@ function onSoundModeChange(sel) {
 /** 播放 / 暂停当前音律 */
 function toggleMusic() {
     if (!window.Sound) return;
+    // 按钮在不入定时是灰的，这里再拦一道：快捷键、读屏、脚本都可能绕过来
+    if (!isFocusing) {
+        speak(T('入定后才播放。'));
+        return;
+    }
     const want = Sound.togglePlay();
     if (want === null) {
         speak('还没有可放的东西。选「听雨」，或者导入几首本地音频。');
@@ -6005,15 +6017,19 @@ function syncSoundControls() {
     const sel = document.getElementById('sound-play-mode');
     if (sel) sel.value = Store.settings.soundPlayMode || 'list';
 
-    // 播放/暂停按钮：没东西可放时置灰，别让人按了没反应还以为是坏的
+    // 播放/暂停按钮：没东西可放、或者还没入定时置灰。
+    // 不入定也让它能按，就等于允许「专注之外也在放声音」，跟设置页写的不是一回事
     const tgl = document.getElementById('music-toggle');
     if (tgl) {
         const can = window.Sound ? Sound.canPlay : false;
-        const on = window.Sound ? Sound.playing : false;
-        tgl.disabled = !can;
+        const live = window.Sound ? Sound.active : false;
+        const on = live && window.Sound ? Sound.playing : false;
+        tgl.disabled = !can || !live;
         tgl.textContent = on ? T('暂停') : T('播放');
         tgl.classList.toggle('is-playing', on);
-        tgl.title = on ? T('暂停当前音律') : T('播放当前音律');
+        tgl.title = !live
+            ? T('入定后才播放')
+            : (on ? T('暂停当前音律') : T('播放当前音律'));
     }
 
     const count = window.Sound ? Sound.count : 0;
@@ -6215,14 +6231,10 @@ function onAudioFileChange(input) {
 
     syncSoundControls();
 
-    // 只有在「本地音频」模式下才真正开播。原来这里无条件 setMode('local')，
-    // 会出现「我明明是听雨，导个文件就变成放歌了」
-    if (isFocusing && Store.settings.soundMode === 'local') Sound.setMode('local');
-    else if (!isFocusing) {
-        // 没在专注：只换文件，不出声
-        Sound.setMode('none');
-        Sound.mode = 'local';
-    }
+    // 音律跟着设置走：导完文件如果选的是「本地音频」，播放器就该切到 local。
+    // 不入定时不会响（Sound.active 把关），所以不用再手改 Sound.mode 绕过去
+    const want = Store.settings.soundMode || 'none';
+    if (want !== Sound.mode) Sound.setMode(want);
 
     if (r.rejected) speak(`${r.added} 首可播放，${r.rejected} 个文件跳过了。`);
     input.value = '';
