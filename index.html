@@ -926,10 +926,16 @@
                 </div>
                 <!-- 提醒拆成「提前几天」+「那天几点」两格。
                      原来只有一个「提前 1 小时」这种下拉，整天事件还被写死 8:00，
-                     「提前一周的晚上八点提醒我」这种最普通的诉求表达不出来 -->
+                     「提前一周的晚上八点提醒我」这种最普通的诉求表达不出来。
+                     2026-12-02：天数改成可自己填，不再只给 1/2/3/7/14 几档 -->
                 <div class="event-remind-row">
                     <span class="er-label">提醒</span>
-                    <select id="ev-remind" class="guofeng-select" onchange="onEventRemindTimeChange()"></select>
+                    <select id="ev-remind" class="guofeng-select" onchange="onEventRemindModeChange()"></select>
+                    <input type="number" id="ev-remind-days" class="guofeng-input er-days"
+                           min="1" max="365" step="1" value="3" style="display:none;"
+                           oninput="onEventRemindTimeChange()"
+                           aria-label="提前几天">
+                    <span class="er-days-unit" id="ev-remind-days-unit" style="display:none;">天前</span>
                     <input type="time" id="ev-remind-clock" class="guofeng-input"
                            value="08:00" onchange="onEventRemindTimeChange()">
                     <span class="er-hint" id="ev-remind-hint"></span>
@@ -1005,7 +1011,10 @@
                     </p>
                     <textarea id="tt-paste" class="tt-textarea" rows="9" spellcheck="false"
                         ondragover="event.preventDefault();" ondrop="onTtDrop(event)"
-                        placeholder="高等数学(上)&#9;[01-16周][星期一][第1-2节][教三楼201]&#9;张伟&#10;大学物理&#9;[01-16周][星期三][第3-4节][教二楼105]&#9;李娜&#10;&#10;或者整页课表直接全选复制，也认。脚本下载的 .csv 文件可以直接拖进来。"></textarea>
+                        placeholder="高等数学(上)&#9;[01-16周][星期一][第1-2节][教三楼201]&#9;张伟&#10;大学物理&#9;[01-16周][星期三][第3-4节][教二楼105]&#9;李娜"></textarea>
+                    <!-- 说明句从 placeholder 里拿出来：placeholder 只放课程示例，
+                         那句说明是界面文案、要跟着语言走，混在一起就没法翻 -->
+                    <p class="paper-hint flat" style="margin-top:6px;" data-i18n="或者整页课表直接全选复制，也认。脚本下载的 .csv 文件可以直接拖进来。">或者整页课表直接全选复制，也认。脚本下载的 .csv 文件可以直接拖进来。</p>
                     <div class="btn-group" style="margin-top:10px;">
                         <button onclick="previewTimetableText()">解析看看</button>
                         <button class="mini-btn" onclick="fillTimetableSample()">填个示例</button>

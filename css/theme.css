@@ -1244,14 +1244,17 @@ body.night-mode .paper-hint { color: var(--ink-2); }
    一律不换行，宽度再窄也只是缩，不会掉下去 */
 .dur-row {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr)) 68px;
-    gap: 6px;
+    /* 2026-12-02：档位从 5 个变成 8 个（5/10/15/20/30/45/60/90），
+       列数跟着改，否则第 6 个起会掉到第二行，输入框被挤到第三行 */
+    grid-template-columns: repeat(8, minmax(0, 1fr)) 68px;
+    gap: 5px;
     align-items: center;
 }
 
 .dur-chip {
     min-width: 0;
-    padding: 0 4px;
+    padding: 0 2px;
+    font-size: 12px;
 }
 
 /* 选中态不用实心填充：自定义色调里强调色可能被选得很浅，
@@ -1653,6 +1656,58 @@ body.is-paused .incense {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+/* 每列最下面那一行：当天的日程事项。
+   故意不画格子底——它和上面 13 节长得一样的话，一眼分不清哪是课、哪是事，
+   只留一条虚线当分隔。空着也占 22px，否则某天没事项时整列会短一截，
+   七列底边参差不齐 */
+.tt-agenda {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 22px;
+    padding: 6px 4px 2px;
+    margin-top: 2px;
+    border-top: 1px dashed var(--line);
+    font-size: 11px;
+    line-height: 1.5;
+}
+
+/* 今天那列淡淡垫一层，一眼能找到「今天」。四角只圆下边，
+   上边接着课表格子，圆了反而断开 */
+.tt-agenda.is-today {
+    background: rgba(var(--accent-rgb), 0.07);
+    border-radius: 0 0 4px 4px;
+}
+
+.tt-agenda-item {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--ink-2);
+}
+
+.tt-agenda-item em {
+    font-style: normal;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+}
+
+.tt-agenda-item.is-done {
+    text-decoration: line-through;
+    opacity: 0.5;
+}
+
+/* 过了日子还没勾掉的，标红：这一列是拿来"看一眼今天要交什么"的 */
+.tt-agenda-item.is-late {
+    color: var(--accent);
+}
+
+.tt-agenda-more {
+    font-size: 10px;
+    color: var(--ink-3);
 }
 
 /* 「武大 · 推荐」这种角标。不加背景块，只用一条细线包边，

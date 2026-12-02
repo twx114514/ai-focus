@@ -48,6 +48,9 @@
     // -----------------------------------------------------------------------
     function isNight() { return document.body.classList.contains('night-mode'); }
 
+    // 翻译。这个文件里 T 已经是主题对象，只能用别的名字
+    const tr = (s0, v) => (window.I18N ? window.I18N.t(s0, v) : s0);
+
     const T = {
         axis: () => (isNight() ? '#9b958a' : '#8a8578'),
         axisName: () => (isNight() ? '#b7b2a6' : '#5a5148'),
@@ -63,8 +66,8 @@
     const inst = {};
     const EMPTY = {
         title: {
-            text: '暂无数据',
-            subtext: '完成一次专注后自动生成',
+            text: tr('暂无数据'),
+            subtext: tr('完成一次专注后自动生成'),
             left: 'center',
             top: 'center',
             textStyle: { fontSize: 13, color: T.subText(), fontWeight: 'normal' },
@@ -97,7 +100,9 @@
         if (!hasData()) { c.setOption(EMPTY, true); return; }
 
         const raw = Store.subjectBreakdown();
-        const NAME = { general: '通用', science: '理科', liberal: '文科', other: '其他' };
+        // 学科名同时出现在图例、tooltip 和扇区 name 上，三处必须一起变，
+        // 否则 legend 点击过滤会对不上号
+        const NAME = { general: tr('通用'), science: tr('理科'), liberal: tr('文科'), other: tr('其他') };
         const data = raw
             .filter((d) => d.value > 0)
             .map((d) => ({ name: NAME[d.name] || d.name, value: d.value }));
@@ -105,8 +110,8 @@
         if (data.length === 0) { c.setOption(EMPTY, true); return; }
 
         c.setOption({
-            title: { text: '学科时间分布', left: 'center', textStyle: { fontSize: 14, color: T.axisName() } },
-            tooltip: { trigger: 'item', formatter: '{b}：{c} 分钟（{d}%）' },
+            title: { text: tr('学科时间分布'), left: 'center', textStyle: { fontSize: 14, color: T.axisName() } },
+            tooltip: { trigger: 'item', formatter: tr('{b}：{c} 分钟（{d}%）') },
             legend: { bottom: 0, textStyle: { fontSize: 11 } },
             color: palette(),
             series: [{
@@ -188,7 +193,7 @@
         const activeSet = new Set(active.map((d) => d.day));
         // 窗口只写「近 N 天」。不满 7 天这件事由界面统一提示一次，
         // 不要每行都挂「（不足 7 天）」——五行各折一次行，比不写还乱
-        const winLabel = `近 ${dayCount} 天`;
+        const winLabel = '近 {n} 天';
 
         const sessions = Store.data.sessions.filter(
             (s) => !s.aborted && s.minutes > 0 && activeSet.has(s.day),
@@ -236,43 +241,45 @@
             ? Math.min(100, Math.round((reviewed / reviewBase.length) * 100))
             : 0;
 
-        const fmtH = (m) => (m >= 60 ? (m / 60).toFixed(1) + ' 小时' : Math.round(m) + ' 分钟');
+        const fmtH = (m) => (m >= 60
+            ? tr('{n} 小时', { n: (m / 60).toFixed(1) })
+            : tr('{n} 分钟', { n: Math.round(m) }));
 
         return [
             {
-                name: '持续力', v: sustain, window: winLabel,
-                rule: '平均单场分钟 ÷ 45，满 45 分钟给 100',
+                days: dayCount, name: tr('持续力'), v: sustain, window: tr(winLabel, { n: dayCount }),
+                rule: tr('平均单场分钟 ÷ 45，满 45 分钟给 100'),
                 calc: sessions.length
-                    ? `${sessions.length} 场合计 ${fmtH(totalMin)}，平均每场 ${avgMin.toFixed(1)} 分钟`
-                    : '这 7 天还没有完成的专注',
+                    ? tr('{n} 场合计 {total}，平均每场 {avg} 分钟', { n: sessions.length, total: fmtH(totalMin), avg: avgMin.toFixed(1) })
+                    : tr('这 7 天还没有完成的专注'),
             },
             {
-                name: '抗扰力', v: resist, window: winLabel,
-                rule: '每专注 1 小时被打断几次；1 次扣 12.5 分，8 次归零',
+                days: dayCount, name: tr('抗扰力'), v: resist, window: tr(winLabel, { n: dayCount }),
+                rule: tr('每专注 1 小时被打断几次；1 次扣 12.5 分，8 次归零'),
                 calc: totalHours > 0
-                    ? `${fmtH(totalMin)}里记了 ${dist.length} 次分心，约 ${perHour.toFixed(1)} 次/小时`
-                    : '这 7 天还没有有效的专注时长',
+                    ? tr('{dur}里记了 {n} 次分心，约 {per} 次/小时', { dur: fmtH(totalMin), n: dist.length, per: perHour.toFixed(1) })
+                    : tr('这 7 天还没有有效的专注时长'),
             },
             {
-                name: '规律性', v: regular, window: winLabel,
-                rule: '有记录的天数 ÷ 天数（满 7 天后固定除以 7）',
-                calc: `这 ${dayCount} 天里有 ${recent} 天开过张`,
+                days: dayCount, name: tr('规律性'), v: regular, window: tr(winLabel, { n: dayCount }),
+                rule: tr('有记录的天数 ÷ 天数（满 7 天后固定除以 7）'),
+                calc: tr('这 {n} 天里有 {d} 天开过张', { n: dayCount, d: recent }),
             },
             {
-                name: '达成率', v: achieve, window: winLabel,
-                rule: '每天的达成率求平均；单日最多算 100%，没开张的日子按 0 算',
+                days: dayCount, name: tr('达成率'), v: achieve, window: tr(winLabel, { n: dayCount }),
+                rule: tr('每天的达成率求平均；单日最多算 100%，没开张的日子按 0 算'),
                 // 不写「日均 ÷ 目标」：单日超目标的部分在分数里被截掉了，
                 // 用日均去除会得出一个比图上更大的百分比，两个数并排就是自相矛盾
-                calc: `${dayCount} 天合计 ${fmtH(totalMin)}，${hit} 天到过目标 ${goal} 分钟`,
+                calc: tr('{n} 天合计 {total}，{hit} 天到过目标 {goal} 分钟', { n: dayCount, total: fmtH(totalMin), hit, goal }),
             },
             {
-                name: '复盘率', v: review, window: doneInRange.length ? winLabel : '全部已完成任务',
-                rule: '点过「复习完成」的任务数 ÷ 已完成任务数',
+                days: dayCount, name: tr('复盘率'), v: review, window: doneInRange.length ? tr(winLabel, { n: dayCount }) : tr('全部已完成任务'),
+                rule: tr('点过「复习完成」的任务数 ÷ 已完成任务数'),
                 calc: doneInRange.length
-                    ? `这 ${dayCount} 天完成 ${doneInRange.length} 件，复习过 ${reviewed} 件`
+                    ? tr('这 {n} 天完成 {done} 件，复习过 {rev} 件', { n: dayCount, done: doneInRange.length, rev: reviewed })
                     : (doneAll.length
-                        ? `这 ${dayCount} 天没完成新任务，按全部 ${doneAll.length} 件算，复习过 ${reviewed} 件`
-                        : '还没有完成的任务'),
+                        ? tr('这 {n} 天没完成新任务，按全部 {all} 件算，复习过 {rev} 件', { n: dayCount, all: doneAll.length, rev: reviewed })
+                        : tr('还没有完成的任务')),
             },
         ];
     }
@@ -290,17 +297,19 @@
 
         const v = radarScores();
         c.setOption({
-            title: { text: '五维专注画像', subtext: '由真实记录推算，非测评量表', left: 'center', textStyle: { fontSize: 14, color: T.axisName() }, subtextStyle: { fontSize: 10, color: T.subText() } },
+            title: { text: tr('五维专注画像'), subtext: tr('由真实记录推算，非测评量表'), left: 'center', textStyle: { fontSize: 14, color: T.axisName() }, subtextStyle: { fontSize: 10, color: T.subText() } },
             tooltip: {},
             radar: {
                 center: ['50%', '56%'],
                 radius: '58%',
+                // 轴名和下面那五行说明是同一批词，必须一起翻，
+                // 否则图上是中文、表格里是英文，看起来像两张图
                 indicator: [
-                    { name: '持续力', max: 100 },
-                    { name: '抗扰力', max: 100 },
-                    { name: '规律性', max: 100 },
-                    { name: '达成率', max: 100 },
-                    { name: '复盘率', max: 100 },
+                    { name: tr('持续力'), max: 100 },
+                    { name: tr('抗扰力'), max: 100 },
+                    { name: tr('规律性'), max: 100 },
+                    { name: tr('达成率'), max: 100 },
+                    { name: tr('复盘率'), max: 100 },
                 ],
                 axisName: { fontSize: 11, color: T.axisName() },
                 splitLine: { lineStyle: { color: T.splitLine() } },
@@ -310,7 +319,7 @@
                 type: 'radar',
                 data: [{
                     value: v,
-                    name: '当前',
+                    name: tr('当前'),
                     areaStyle: { color: 'rgba(200, 75, 49, 0.25)' },
                     lineStyle: { color: C.red },
                     itemStyle: { color: C.red },
@@ -342,22 +351,22 @@
         // 原来还有第四层「心流时段 = 净专注 × 0.8」—— 那个 0.8 没有任何依据，
         // 是拍脑袋编的系数。宁可少画一层，不留一个解释不清的数字。
         const data = [
-            { value: planned, name: '计划投入', itemStyle: { color: C.redPale } },
-            { value: actual, name: '实际执行', itemStyle: { color: C.redSoft } },
-            { value: clean, name: '净专注', itemStyle: { color: C.red } },
+            { value: planned, name: tr('计划投入'), itemStyle: { color: C.redPale } },
+            { value: actual, name: tr('实际执行'), itemStyle: { color: C.redSoft } },
+            { value: clean, name: tr('净专注'), itemStyle: { color: C.red } },
         ].filter((d) => d.value > 0);
 
         if (data.length < 2) { c.setOption(EMPTY, true); return; }
 
         c.setOption({
             title: {
-                text: '专注力损耗漏斗',
-                subtext: `净专注 = 实际执行 − 分心占用 ${distractMin} 分钟`,
+                text: tr('专注力损耗漏斗'),
+                subtext: tr('净专注 = 实际执行 − 分心占用 {n} 分钟', { n: distractMin }),
                 left: 'center',
                 textStyle: { fontSize: 14, color: T.axisName() },
                 subtextStyle: { fontSize: 10, color: T.subText() },
             },
-            tooltip: { trigger: 'item', formatter: '{b}：{c} 分钟' },
+            tooltip: { trigger: 'item', formatter: tr('{b}：{c} 分钟') },
             series: [{
                 type: 'funnel',
                 top: 48,
@@ -409,13 +418,13 @@
 
         c.setOption({
             title: {
-                text: '时段分布',
-                subtext: peakName ? `你的高峰在 ${peakName} 点` : '数据不足',
+                text: tr('时段分布'),
+                subtext: peakName ? tr('你的高峰在 {h} 点', { h: peakName }) : tr('数据不足'),
                 left: 'center',
                 textStyle: { fontSize: 14, color: T.axisName() },
                 subtextStyle: { fontSize: 10, color: T.subText() },
             },
-            tooltip: { trigger: 'axis', formatter: '{b}\n{c} 分钟' },
+            tooltip: { trigger: 'axis', formatter: tr('{b}\n{c} 分钟') },
             grid: { top: 56, left: 44, right: 20, bottom: 28 },
             xAxis: {
                 type: 'category',
@@ -448,7 +457,7 @@
 
         if (!hasData()) { c.setOption(EMPTY, true); return; }
 
-        const days = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+        const days = [tr('周一'), tr('周二'), tr('周三'), tr('周四'), tr('周五'), tr('周六'), tr('周日')];
         const slots = ['0-4', '4-8', '8-12', '12-18', '18-22', '22-24'];
         const slotRange = [[0, 4], [4, 8], [8, 12], [12, 18], [18, 22], [22, 24]];
 
@@ -476,8 +485,8 @@
         }
 
         c.setOption({
-            title: { text: '一周专注热力', left: 'center', textStyle: { fontSize: 14, color: T.axisName() } },
-            tooltip: { formatter: (p) => `${days[p.value[0]]} ${slots[p.value[1]]}：${p.value[2]} 分钟` },
+            title: { text: tr('一周专注热力'), left: 'center', textStyle: { fontSize: 14, color: T.axisName() } },
+            tooltip: { formatter: (p) => tr('{day} {slot}：{n} 分钟', { day: days[p.value[0]], slot: slots[p.value[1]], n: p.value[2] }) },
             grid: { top: 40, bottom: 52, left: 52, right: 16 },
             xAxis: {
                 type: 'category',
@@ -517,8 +526,8 @@
 
         const range = Store.statsRange(14);
         c.setOption({
-            title: { text: '近 14 天趋势', left: 'center', textStyle: { fontSize: 14, color: T.axisName() } },
-            tooltip: { trigger: 'axis', formatter: '{b}\n{c} 分钟' },
+            title: { text: tr('近 14 天趋势'), left: 'center', textStyle: { fontSize: 14, color: T.axisName() } },
+            tooltip: { trigger: 'axis', formatter: tr('{b}\n{c} 分钟') },
             grid: { top: 44, left: 44, right: 20, bottom: 40 },
             xAxis: {
                 type: 'category',
@@ -550,7 +559,7 @@
                     silent: true,
                     symbol: 'none',
                     lineStyle: { color: C.blue, type: 'dashed', width: 1 },
-                    label: { formatter: '日目标', fontSize: 10, color: C.blue },
+                    label: { formatter: tr('日目标'), fontSize: 10, color: C.blue },
                     data: [{ yAxis: Store.settings.dailyGoalMin || 120 }],
                 },
             }],

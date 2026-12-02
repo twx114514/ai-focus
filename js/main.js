@@ -152,14 +152,15 @@ function renderRadarExplain(detail) {
     // 第 22 轮：五个维度统一到近 7 天，标题不再要用户「别横着比」。
     // 不满 7 天只在开头说一次——每行都挂「（不足 7 天）」的话，
     // 五行各折一行，比不写还乱
-    const win = String(list[0].window || '近 7 天');
-    const m = win.match(/^近 (\d+) 天$/);
-    const partial = m && Number(m[1]) < 7;
+    // window 现在是翻好的文本（英文下是 "last 7 days"），不能再拿正则去解析天数，
+    // 天数由 Charts 在 detail 里直接给
+    const win = String(list[0].window || '');
+    const days = Number(list[0].days) || 7;
+    const partial = days < 7;
 
-    box.innerHTML = '<p class="radar-explain-head">这五个数怎么来的（都看' + win + '）</p>'
+    box.innerHTML = '<p class="radar-explain-head">' + T('这五个数怎么来的（都看{n}）', { n: win }) + '</p>'
         + (partial
-            ? '<p class="radar-explain-note">还没攒满 7 天，先按实际用的 ' + m[1]
-                + ' 天算。攒满之后自动换成近 7 天，分数会跟着变，不是坏了。</p>'
+            ? '<p class="radar-explain-note">' + T('还没攒满 7 天，先按实际用的 {n} 天算。攒满之后自动换成近 7 天，分数会跟着变，不是坏了。', { n: days }) + '</p>'
             : '')
         + list.map((d) => '<div class="radar-row">'
             + '<span class="radar-row-name">' + d.name + '</span>'
@@ -737,13 +738,13 @@ function askQuitApp() {
         : Math.max(0, focusState.deadline - Date.now());
     const done = Math.max(0, Math.floor((focusState.totalMs - left) / 60000));
 
-    showModal('这一场还在计时', `
-        <p>已经坐了 <b>${done}</b> 分钟。现在退出，这一场会记为中断${done > 0 ? '，时长照样记进统计' : '，不足 1 分钟不计时长'}。</p>
-        <p style="font-size:13px;color:var(--ink-3);margin-top:10px;">如果只是想让它别挡着，选「后台运行」就好，计时不会停。</p>`);
+    showModal(T('这一场还在计时'), `
+        <p>${T('已经坐了 {n} 分钟。现在退出，这一场会记为中断', { n: `<b>${done}</b>` })}${T(done > 0 ? '，时长照样记进统计' : '，不足 1 分钟不计时长')}。</p>
+        <p style="font-size:13px;color:var(--ink-3);margin-top:10px;">${T('如果只是想让它别挡着，选「后台运行」就好，计时不会停。')}</p>`);
 
     const keep = document.createElement('button');
     keep.className = 'mini-btn';
-    keep.textContent = '后台运行';
+    keep.textContent = T('后台运行');
     keep.onclick = () => {
         closeModal();
         if (window.host && typeof window.host.hide === 'function') window.host.hide();
@@ -752,7 +753,7 @@ function askQuitApp() {
 
     const go = document.createElement('button');
     go.className = 'btn-red';
-    go.textContent = '结束并退出';
+    go.textContent = T('结束并退出');
     go.onclick = () => { closeModal(); quitWithRunningSession(); };
 
     modalActions(keep, go);
@@ -776,19 +777,20 @@ function askCloseChoice() {
         : 0;
     const done = running ? Math.max(0, Math.floor((focusState.totalMs - left) / 60000)) : 0;
 
-    showModal('退出，还是留在后台？', `
-        <p>点 × 不等于关掉程序。</p>
+    showModal(T('退出，还是留在后台？'), `
+        <p>${T('点 × 不等于关掉程序。')}</p>
         <p style="font-size:13px;color:var(--ink-3);margin-top:8px;line-height:1.9;">
-            选「后台运行」，窗口收进托盘，计时和日程提醒都照常跑；
-            选「退出应用」才是真的关掉，托盘图标也会消失。</p>
+            ${T('选「后台运行」，窗口收进托盘，计时和日程提醒都照常跑；选「退出应用」才是真的关掉，托盘图标也会消失。')}</p>
         ${running
             ? `<p style="font-size:13px;color:var(--ink-3);margin-top:8px;">
-                   这一场${done > 0 ? `已经坐了 <b>${done}</b> 分钟` : '刚开始'}，现在退出会记成中断。</p>`
+                   ${done > 0
+                       ? T('这一场已经坐了 {n} 分钟，现在退出会记成中断。', { n: `<b>${done}</b>` })
+                       : T('这一场刚开始，现在退出会记成中断。')}</p>`
             : ''}`);
 
     const hide = document.createElement('button');
     hide.className = 'btn-red';
-    hide.textContent = '后台运行';
+    hide.textContent = T('后台运行');
     hide.onclick = () => {
         closeModal();
         if (window.host && typeof window.host.hide === 'function') window.host.hide();
@@ -796,7 +798,7 @@ function askCloseChoice() {
 
     const quit = document.createElement('button');
     quit.className = 'mini-btn';
-    quit.textContent = running ? '结束并退出' : '退出应用';
+    quit.textContent = running ? T('结束并退出') : T('退出应用');
     quit.onclick = () => {
         closeModal();
         if (running) quitWithRunningSession();
@@ -806,7 +808,7 @@ function askCloseChoice() {
     const row = modalActions(hide, quit);
     // 默认那个按钮在这个场景里叫「取消」才说得通：它不关窗口，只是把框收起来
     const cancel = row && row.querySelector('button:last-child');
-    if (cancel) cancel.textContent = '取消';
+    if (cancel) cancel.textContent = T('取消');
 }
 
 /** 从看板的空状态跳到番茄钟。空状态那句「去做一次专注」点了要真的能去 */
@@ -933,10 +935,10 @@ function suggestFocusMinutes() {
 
     if (rate < 0.6) {
         const min = Math.max(10, Math.min(20, avgPlanned - 5));
-        return { min, why: `最近 ${recent.length} 场完成率只有 ${Math.round(rate * 100)}%，25 分钟对现在的你是硬撑` };
+        return { min, why: T('最近 {n} 场完成率只有 {rate}%，{min} 分钟对现在的你是硬撑', { n: recent.length, rate: Math.round(rate * 100), min: avgPlanned }) };
     }
     if (rate > 0.85 && avgPlanned <= 25) {
-        return { min: 45, why: `最近 ${recent.length} 场完成率 ${Math.round(rate * 100)}%，还有余力往上加` };
+        return { min: 45, why: T('最近 {n} 场完成率 {rate}%，还有余力往上加', { n: recent.length, rate: Math.round(rate * 100) }) };
     }
     return null;
 }
@@ -968,40 +970,43 @@ function startPomodoro(element, opts) {
         || (taskObj && taskObj.estMin)
         || cfg.lastFocusMin
         || cfg.focusMin
-        || 25;
+        || 30;
     pendingMinutes = Math.max(5, Math.min(120, Math.round(base)));
 
-    const chips = [15, 25, 45, 60, 90];
+    // 2026-12-02 按用户要求换成 5 起的一档，原来 15/25/45/60/90 里没有
+    // 20 分钟这一档，想坐 20 分钟的人只能在自定义框里打字
+    const chips = [5, 10, 15, 20, 30, 45, 60, 90];
+    // 旧数据里手动选过 25（老的默认值）的，仍然把它摆出来，不能悄悄改成 30
     if (chips.indexOf(pendingMinutes) === -1) chips.push(pendingMinutes);
     chips.sort((a, b) => a - b);
 
     const suggest = suggestFocusMinutes();
     const suggestHTML = suggest
         ? `<p style="font-size:12px;color:#c84b31;margin:10px 0 0;line-height:1.8;">
-              建议 <b>${suggest.min}</b> 分钟：${suggest.why}。
+              ${T('建议 {n} 分钟：{why}', { n: `<b>${suggest.min}</b>`, why: suggest.why })}
               <button class="mini-btn" style="margin-left:6px;height:24px;padding:0 8px;"
-                  onclick="pickDuration(${suggest.min})">用 ${suggest.min}</button>
+                  onclick="pickDuration(${suggest.min})">${T('用 {n}', { n: suggest.min })}</button>
            </p>`
         : '';
 
-    showModal('入定前确认', `
-        <p style="margin-bottom:6px;">时长</p>
+    showModal(T('入定前确认'), `
+        <p style="margin-bottom:6px;">${T('时长')}</p>
         <div class="dur-row" id="dur-row">
             ${chips.map((m) => `<button type="button" class="mini-btn dur-chip${m === pendingMinutes ? ' active' : ''}"
                 data-min="${m}" onclick="pickDuration(${m}, this)">${m}</button>`).join('')}
-            <input type="number" id="dur-custom" class="dur-custom" min="5" max="120" placeholder="自定义"
+            <input type="number" id="dur-custom" class="dur-custom" min="5" max="120" placeholder="${T('自定义')}"
                    oninput="onDurationCustom(this)">
         </div>
         ${suggestHTML}
-        <p style="margin:14px 0 10px;">本次将专注 <b id="dur-preview">${pendingMinutes}</b> 分钟<br>目标：<b>${escapeHTML(taskName)}</b></p>
+        <p style="margin:14px 0 10px;">${T('本次将专注 {n} 分钟', { n: `<b id="dur-preview">${pendingMinutes}</b>` })}<br>${T('目标：{name}', { name: `<b>${escapeHTML(taskName)}</b>` })}</p>
         <label style="display:flex;gap:8px;align-items:center;font-size:13px;color:#666;">
-            <input type="checkbox" id="commit-check-tmp"> 我已确认这是此刻最该做的事
+            <input type="checkbox" id="commit-check-tmp"> ${T('我已确认这是此刻最该做的事')}
         </label>
-        <p style="font-size:12px;color:#999;margin-top:12px;">确认后开始计时。中途切屏会被真实记录，结束时写进复盘。</p>
+        <p style="font-size:12px;color:#999;margin-top:12px;">${T('确认后开始计时。中途切屏会被真实记录，结束时写进复盘。')}</p>
     `);
     const btn = document.createElement('button');
     btn.className = 'btn-red';
-    btn.textContent = '确认入定';
+    btn.textContent = T('确认入定');
     btn.onclick = () => {
         const tmp = document.getElementById('commit-check-tmp');
         if (!tmp || !tmp.checked) { if (tmp) tmp.focus(); return; }
@@ -1742,10 +1747,10 @@ function toggleTaskTree() {
 /** 分钟数给人看：75 → 1 小时 15 分 */
 function fmtMinutes(m) {
     const n = Math.max(0, Math.round(Number(m) || 0));
-    if (n < 60) return n + ' 分';
+    if (n < 60) return T('{n} 分', { n });
     const h = Math.floor(n / 60);
     const r = n % 60;
-    return h + ' 小时' + (r ? ' ' + r + ' 分' : '');
+    return T('{h} 小时', { h }) + (r ? ' ' + T('{n} 分', { n: r }) : '');
 }
 
 /**
@@ -1779,20 +1784,20 @@ function renderTaskTree() {
     if (sumEl) {
         if (!st.open) {
             // 全清空时只说一句「今天做了几件」。写「未完成 0 件」是废话
-            sumEl.innerHTML = st.doneToday ? `<span>今天完成 ${st.doneToday} 件。</span>` : '';
+            sumEl.innerHTML = st.doneToday ? `<span>${T('今天完成 {n} 件。', { n: st.doneToday })}</span>` : '';
         } else {
             const folded = st.planned > 0 && !taskTreeExpanded;
-            sumEl.innerHTML = `<span>未完成 <b>${st.open}</b> 件 · 合计 <b>${fmtMinutes(st.minutes)}</b>`
-                + (st.doneToday ? `<em>今天完成 ${st.doneToday} 件</em>` : '')
+            sumEl.innerHTML = `<span>${T('未完成 {n} 件', { n: `<b>${st.open}</b>` })} · ${T('合计 {time}', { time: `<b>${fmtMinutes(st.minutes)}</b>` })}`
+                + (st.doneToday ? `<em>${T('今天完成 {n} 件', { n: st.doneToday })}</em>` : '')
                 + `</span>`
                 + (st.planned > 0
-                    ? `<button type="button" class="mini-btn" onclick="toggleTaskTree()">${folded ? '展开全部' : '收起来'}</button>`
+                    ? `<button type="button" class="mini-btn" onclick="toggleTaskTree()">${folded ? T('展开全部') : T('收起来')}</button>`
                     : '');
         }
     }
 
     if (tree.length === 0) {
-        box.innerHTML = '<p class="empty-tip">还没有任务。上面输入目标，点「加入任务树」或「一键拆解」。</p>';
+        box.innerHTML = '<p class="empty-tip">' + T('还没有任务。上面输入目标，点「加入任务树」或「一键拆解」。') + '</p>';
         return;
     }
 
@@ -2311,20 +2316,20 @@ function renderBillingDiary() {
     if (!diary) return;
 
     const today = Store.sessionsOfDay(Store.todayKey());
-    if (today.length === 0) { diary.innerHTML = '今日暂无修习账单。'; return; }
+    if (today.length === 0) { diary.innerHTML = T('今日暂无修习账单。'); return; }
 
     const total = today.reduce((a, s) => a + s.minutes, 0);
     const dist = today.reduce((a, s) => a + (s.distractions || 0), 0);
     const st = Store.statsOfDay(Store.todayKey());
 
     diary.innerHTML = `
-        <div>======= 修习账单 =======</div>
-        <div>支出时间：${total} 分钟</div>
-        <div>收入知识：${today.length} 项</div>
-        <div>分心次数：${dist} 次</div>
-        <div>分心频率：${st.distractPerHour} 次／小时</div>
+        <div>======= ${T('修习账单')} =======</div>
+        <div>${T('支出时间：{n} 分钟', { n: total })}</div>
+        <div>${T('收入知识：{n} 项', { n: today.length })}</div>
+        <div>${T('分心次数：{n} 次', { n: dist })}</div>
+        <div>${T('分心频率：{n} 次／小时', { n: st.distractPerHour })}</div>
         <div>------------------------</div>
-        ${today.slice(-3).reverse().map((s) => `<div>· ${new Date(s.startedAt || Date.now()).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} ${escapeHTML(s.task)}（${s.aborted ? '中断' : s.minutes + 'm'}）</div>`).join('')}
+        ${today.slice(-3).reverse().map((s) => `<div>· ${new Date(s.startedAt || Date.now()).toLocaleTimeString(I18N.isEnglish() ? 'en-US' : 'zh-CN', { hour: '2-digit', minute: '2-digit' })} ${escapeHTML(s.task)}（${s.aborted ? T('中断') : s.minutes + 'm'}）</div>`).join('')}
         <div>========================</div>`;
 }
 
@@ -2345,9 +2350,9 @@ function renderBestHours() {
 
     box.innerHTML = rows.map((r, i) => {
         const range = `${pad(r.hour)}:00 – ${pad((r.hour + 1) % 24)}:00`;
-        const tag = i === 0 ? '最稳' : '第 ' + (i + 1);
+        const tag = i === 0 ? T('最稳') : T('第 {n}', { n: i + 1 });
         const rate = Math.round(r.abortRate * 100);
-        return `<div class="log-row"><span>${tag}</span><span>${range}　${r.min} 分钟 · 中断 ${rate}%</span></div>`;
+        return `<div class="log-row"><span>${tag}</span><span>${range}　${T('{n} 分钟', { n: r.min })} · ${T('中断 {n}%', { n: rate })}</span></div>`;
     }).join('');
 
     if (!tip) return;
@@ -2359,16 +2364,18 @@ function renderBestHours() {
         const h = parseInt(String(c.start || '').split(':')[0], 10);
         return Number.isFinite(h) && h >= best.hour && h <= best.hour + 1;
     });
-    const clash = conflict ? ` 今天 ${pad(best.hour)}:00 前后你有「${conflict.name}」，那就换到相邻的空档。` : '';
+    const clash = conflict
+        ? T(' 今天 {h}:00 前后你有「{name}」，那就换到相邻的空档。', { h: pad(best.hour), name: conflict.name })
+        : '';
 
     if (best.hour >= 0 && best.hour < 6) {
         // 深夜数据好看是常态：安静、没人打扰。但这是拿第二天的注意力换的，
         // 直接推荐"以后都半夜学"是害人，必须把这笔账说清
-        tip.innerText = `数据上 ${pad(best.hour)} 点最稳，但这是深夜。安静换来的是第二天的注意力，长期账不划算——当应急可以，别当常规作息。`;
+        tip.innerText = T('数据上 {h} 点最稳，但这是深夜。安静换来的是第二天的注意力，长期账不划算——当应急可以，别当常规作息。', { h: pad(best.hour) });
     } else if (best.abortRate > 0.4) {
-        tip.innerText = `${pad(best.hour)} 点开始得最多，但中断率 ${Math.round(best.abortRate * 100)}%，说明这里只是坐得久，不是坐得住。试试把单次时长压到 15 分钟。`;
+        tip.innerText = T('{h} 点开始得最多，但中断率 {rate}%，说明这里只是坐得久，不是坐得住。试试把单次时长压到 15 分钟。', { h: pad(best.hour), rate: Math.round(best.abortRate * 100) });
     } else {
-        tip.innerText = `把最难的那件事排在 ${pad(best.hour)}:00 前后。这个时段你的完成率最高，别拿它刷手机。${clash}`;
+        tip.innerText = T('把最难的那件事排在 {h}:00 前后。这个时段你的完成率最高，别拿它刷手机。{clash}', { h: pad(best.hour), clash });
     }
 }
 
@@ -2394,16 +2401,16 @@ function renderWeekReport() {
 
     let deltaTxt, deltaCls;
     if (r.deltaPct === null) {
-        deltaTxt = '上周同期没有记录，这是第一次有数据的一周';
+        deltaTxt = T('上周同期没有记录，这是第一次有数据的一周');
         deltaCls = 'flat';
     } else if (r.deltaPct === 0) {
-        deltaTxt = '与上周同期持平';
+        deltaTxt = T('与上周同期持平');
         deltaCls = 'flat';
     } else if (r.deltaPct > 0) {
-        deltaTxt = `比上周同期多 ${r.deltaPct}%`;
+        deltaTxt = T('比上周同期多 {n}%', { n: r.deltaPct });
         deltaCls = 'up';
     } else {
-        deltaTxt = `比上周同期少 ${Math.abs(r.deltaPct)}%`;
+        deltaTxt = T('比上周同期少 {n}%', { n: Math.abs(r.deltaPct) });
         deltaCls = 'down';
     }
 
@@ -2412,32 +2419,32 @@ function renderWeekReport() {
     // 结论只用能解释的事实，不做鼓励。样本太小时先说明样本小
     let note;
     if (cur.count === 0) {
-        note = '本周一次专注都没有。';
+        note = T('本周一次专注都没有。');
     } else if (cur.count < 3) {
-        note = `本周只有 ${cur.count} 次记录，不到 3 次，下面的比例先别当真。`;
+        note = T('本周只有 {n} 次记录，不到 3 次，下面的比例先别当真。', { n: cur.count });
     } else if (cur.abortRate >= 0.5) {
-        note = `中断率 ${abortPct}%——一半以上的开始都没走完。下一次把时长砍到 ${Math.max(10, Math.round(cur.avgMin / 2) || 10)} 分钟试试，先把"能完成"这件事找回来。`;
+        note = T('中断率 {rate}%——一半以上的开始都没走完。下一次把时长砍到 {min} 分钟试试，先把「能完成」这件事找回来。', { rate: abortPct, min: Math.max(10, Math.round(cur.avgMin / 2) || 10) });
     } else if (r.deltaPct !== null && r.deltaPct <= -30) {
-        note = '比上周少了不少。如果是考试周或者课程变多了，这是正常的；如果不是，翻一下分心记录。';
+        note = T('比上周少了不少。如果是考试周或者课程变多了，这是正常的；如果不是，翻一下分心记录。');
     } else if (cur.bestHour) {
-        note = `你最坐得住的是 ${best} 前后。把最难的那件事排在这，比排在你最困的时候管用。`;
+        note = T('你最坐得住的是 {h} 前后。把最难的那件事排在这，比排在你最困的时候管用。', { h: best });
     } else {
-        note = '本周节奏稳定，继续保持。';
+        note = T('本周节奏稳定，继续保持。');
     }
 
     box.innerHTML = `
         <div class="week-head">
-            <div class="week-big"><b>${cur.minutes}</b><span>分钟</span></div>
+            <div class="week-big"><b>${cur.minutes}</b><span>${T('分钟')}</span></div>
             <div class="week-delta ${deltaCls}">${deltaTxt}</div>
         </div>
         <div class="week-grid">
-            <div><span>完成次数</span><b>${cur.doneCount}</b></div>
-            <div><span>中断率</span><b>${abortPct}%</b></div>
-            <div><span>最长一次</span><b>${cur.longest} 分</b></div>
-            <div><span>最坐得住</span><b>${best}</b></div>
+            <div><span>${T('完成次数')}</span><b>${cur.doneCount}</b></div>
+            <div><span>${T('中断率')}</span><b>${abortPct}%</b></div>
+            <div><span>${T('最长一次')}</span><b>${cur.longest} ${T('分')}</b></div>
+            <div><span>${T('最坐得住')}</span><b>${best}</b></div>
         </div>
         <p class="week-note">${escapeHTML(note)}</p>
-        <p class="week-foot">统计区间：本周一到现在，${r.daysPassed} 天。对比的是上周同期，不是上周整周。</p>
+        <p class="week-foot">${T('统计区间：本周一到现在，{n} 天。对比的是上周同期，不是上周整周。', { n: r.daysPassed })}</p>
     `;
 }
 
@@ -2579,6 +2586,35 @@ function saveTtEdit(id) {
     renderTimetable();
 }
 
+/** 本地日期 → 2026-12-02。不能用 toISOString：那玩意按 UTC 走，
+ *  东八区晚上 8 点之后会算成第二天 */
+function dateKeyOf(d) {
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/**
+ * 某一周的周一。
+ *
+ * 有学期起点就按起点推——课表上写的「第 13 周」和日程上写的「12 月 3 日」
+ * 必须是同一套坐标，否则在课表底下看到的事项会整体错开好几天。
+ * 没有起点（还没设周次）就退回自然周：那时课表本来也不按周过滤。
+ */
+function mondayOfWeek(wk) {
+    const start = Store.data && Store.data.timetable && Store.data.timetable.termStart;
+    if (start && wk != null && Number(wk) > 0) {
+        const base = new Date(String(start) + 'T00:00:00');
+        if (Number.isFinite(base.getTime())) {
+            base.setDate(base.getDate() + (Number(wk) - 1) * 7);
+            return base;
+        }
+    }
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+    return d;
+}
+
 function renderTimetable() {
     const grid = document.getElementById('tt-grid');
     const listBox = document.getElementById('tt-list');
@@ -2606,18 +2642,18 @@ function renderTimetable() {
             curEl.style.display = '';
             const cur = Store.courseAt();
             curEl.innerHTML = cur
-                ? `<div class="tt-now on">正在上：<b>${escapeHTML(cur.name)}</b>${cur.place ? ' · ' + escapeHTML(cur.place) : ''}</div>`
-                : '<div class="tt-now">现在没课。</div>';
+                ? `<div class="tt-now on">${T('正在上：{name}', { name: `<b>${escapeHTML(cur.name)}</b>` })}${cur.place ? ' · ' + escapeHTML(cur.place) : ''}</div>`
+                : `<div class="tt-now">${T('现在没课。')}</div>`;
         }
     }
 
     if (titleEl) {
         titleEl.textContent = (ttViewWeek != null && ttViewWeek !== nowWk)
-            ? `第 ${ttViewWeek} 教学周课表`
-            : '本周课表';
+            ? T('第 {n} 教学周课表', { n: ttViewWeek })
+            : T('本周课表');
     }
     if (labelEl) {
-        labelEl.textContent = (wk != null && Number(wk) > 0) ? `第 ${wk} 周` : '未设周次';
+        labelEl.textContent = (wk != null && Number(wk) > 0) ? T('第 {n} 周', { n: wk }) : T('未设周次');
     }
     if (backBtn) {
         backBtn.style.display = (ttViewWeek != null && ttViewWeek !== nowWk) ? '' : 'none';
@@ -2626,24 +2662,24 @@ function renderTimetable() {
     if (hintEl) {
         hintEl.style.color = '';
         if (nowWk === null) {
-            hintEl.textContent = '没设学期第一周，所有课程都显示（单双周不做过滤，也翻不了周）。';
+            hintEl.textContent = T('没设学期第一周，所有课程都显示（单双周不做过滤，也翻不了周）。');
         } else if (nowWk <= 0) {
-            hintEl.textContent = '学期还没开始，显示的是全部课程。';
+            hintEl.textContent = T('学期还没开始，显示的是全部课程。');
         } else if (ttViewWeek != null && ttViewWeek !== nowWk) {
-            hintEl.textContent = `正在看第 ${ttViewWeek} 周，今天在第 ${nowWk} 周。格子里是这一周实际上课的情况。`;
+            hintEl.textContent = T('正在看第 {w} 周，今天在第 {now} 周。格子里是这一周实际上课的情况。', { w: ttViewWeek, now: nowWk });
         } else {
-            hintEl.textContent = `当前第 ${nowWk} 教学周。只显示这一周实际要上的课。`;
+            hintEl.textContent = T('当前第 {n} 教学周。只显示这一周实际要上的课。', { n: nowWk });
         }
     }
 
-    if (countEl) countEl.textContent = all.length ? `（共 ${all.length} 门）` : '';
+    if (countEl) countEl.textContent = all.length ? T('（共 {n} 门）', { n: all.length }) : '';
 
     if (!all.length) {
         // 空状态用 flex 撑开，别留在 grid 里被挤成竖排
         grid.classList.add('is-empty');
         grid.style.gridTemplateRows = '';
-        grid.innerHTML = '<p class="empty-tip">还没有课。<br>下面粘贴一张表，或者手动加一门。</p>';
-        if (listBox) listBox.innerHTML = '<p class="empty-tip">还没有课。上面粘贴一张表，或者手动加一门。</p>';
+        grid.innerHTML = `<p class="empty-tip">${T('还没有课。')}<br>${T('下面粘贴一张表，或者手动加一门。')}</p>`;
+        if (listBox) listBox.innerHTML = `<p class="empty-tip">${T('还没有课。')}${T('上面粘贴一张表，或者手动加一门。')}</p>`;
         return;
     }
     grid.classList.remove('is-empty');
@@ -2728,7 +2764,46 @@ function renderTimetable() {
         </div>`;
     });
 
-    grid.style.gridTemplateRows = `36px repeat(${rows}, 54px)`;
+    // ---- 每列最下方：那一天的日程事项 ----
+    //
+    // 课是每周重复的，事是一次性的，数据上必须分开存；但看的时候该在一张表上——
+    // 「周五有课没课」和「周五要交什么」本来就是同一个决定的两半。
+    // 事项标题是用户自己写的中文，原样放，不进翻译。
+    const monday = mondayOfWeek(wk);
+    const todayKey = Store.todayKey();
+    const allEv = Store.events().filter((e) => e && /^\d{4}-\d{2}-\d{2}$/.test(String(e.date)));
+    const agendaRow = rows + 2;
+
+    for (let i = 0; i < 7; i++) {
+        const day = new Date(monday);
+        day.setDate(day.getDate() + i);
+        const key = dateKeyOf(day);
+        const list = allEv.filter((e) => e.date === key).sort((a, b) => {
+            if (!!a.done !== !!b.done) return a.done ? 1 : -1;
+            const at = a.time || '00:00';
+            const bt = b.time || '00:00';
+            return at < bt ? -1 : at > bt ? 1 : 0;
+        });
+
+        const shown = list.slice(0, 3);
+        const items = shown.map((e) => {
+            const cls = 'tt-agenda-item'
+                + (e.done ? ' is-done' : '')
+                + (!e.done && key < todayKey ? ' is-late' : '');
+            const when = e.time ? `<em>${e.time}</em> ` : '';
+            return `<span class="${cls}" title="${escapeHTML((e.time || '全天') + ' ' + e.title)}">${when}${escapeHTML(e.title)}</span>`;
+        }).join('');
+        const more = list.length > shown.length
+            ? `<span class="tt-agenda-more">+${list.length - shown.length}</span>`
+            : '';
+
+        html += `<div class="tt-agenda${key === todayKey ? ' is-today' : ''}"
+            style="grid-row:${agendaRow};grid-column:${i + 2};"
+            ${list.length ? `title="${escapeHTML(list.map((e) => (e.time || '全天') + ' ' + e.title).join('\n'))}"` : ''}
+            >${items}${more}</div>`;
+    }
+
+    grid.style.gridTemplateRows = `36px repeat(${rows}, 54px) auto`;
     grid.innerHTML = html;
 
     if (listBox) {
@@ -2765,10 +2840,10 @@ function renderTimetable() {
             return `
             <div class="log-row tt-course-row">
                 <span class="tt-when">${WEEKDAY_NAMES[Number(c.weekday) - 1] || '?'} 第${c.from}-${c.to}节</span>
-                <span class="tt-what">${escapeHTML(c.name)}${c.place ? ' · ' + escapeHTML(c.place) : ''}${c.weeks ? ' · ' + escapeHTML(c.weeks) + '周' : ''}${on ? '' : ' <em class="tt-off">这周不上</em>'}</span>
+                <span class="tt-what">${escapeHTML(c.name)}${c.place ? ' · ' + escapeHTML(c.place) : ''}${c.weeks ? ' · ' + escapeHTML(c.weeks) + '周' : ''}${on ? '' : ' <em class="tt-off">' + T('这周不上') + '</em>'}</span>
                 <span class="tt-ops">
-                    <button type="button" class="mini-btn tt-fix" onclick="editCourseTime('${c.id}')">改节次</button>
-                    <button type="button" class="mini-btn" onclick="deleteCourse('${c.id}')">删除</button>
+                    <button type="button" class="mini-btn tt-fix" onclick="editCourseTime('${c.id}')">${T('改节次')}</button>
+                    <button type="button" class="mini-btn" onclick="deleteCourse('${c.id}')">${T('删除')}</button>
                 </span>
             </div>`;
         }).join('');
@@ -3772,7 +3847,37 @@ function remindLabel(ev) {
     if (days === 0) return (en ? 'Same day ' : '当天 ') + clock;
     if (days === 7) return (en ? '1 week before ' : '提前 1 周 ') + clock;
     if (days === 14) return (en ? '2 weeks before ' : '提前 2 周 ') + clock;
-    return (en ? `${days} days before ` : `提前 ${days} 天 `) + clock;
+    // 英文单复数：1 天写成 "1 days" 会很扎眼
+    if (en) return `${days} day${days === 1 ? '' : 's'} before ` + clock;
+    return `提前 ${days} 天 ` + clock;
+}
+
+/** 选中「自定天数」时才把天数输入框放出来。不选就藏起来，
+ *  免得表单里挂着一个跟当前选择无关的格子 */
+function syncRemindDaysBox() {
+    const sel = document.getElementById('ev-remind');
+    const box = document.getElementById('ev-remind-days');
+    const unit = document.getElementById('ev-remind-days-unit');
+    const custom = sel && Number(sel.value) === Store.REMIND_CUSTOM;
+    if (box) box.style.display = custom ? '' : 'none';
+    if (unit) unit.style.display = custom ? '' : 'none';
+}
+
+/** 下拉当前的「提前几天」。-2 是入口状态，这里换成用户填的数字 */
+function currentRemindDays() {
+    const sel = document.getElementById('ev-remind');
+    if (!sel) return 0;
+    const v = Number(sel.value);
+    if (v !== Store.REMIND_CUSTOM) return v;
+    const box = document.getElementById('ev-remind-days');
+    const n = parseInt(box && box.value, 10);
+    if (!Number.isFinite(n)) return Store.DEFAULT_REMIND_DAYS;
+    return Math.max(Store.REMIND_DAY_MIN, Math.min(Store.REMIND_DAY_MAX, n));
+}
+
+function onEventRemindModeChange() {
+    syncRemindDaysBox();
+    onEventRemindTimeChange();
 }
 
 /** 提醒下拉。选项和有没有填时间无关了——「提前几天」是日历上的事，
@@ -3784,9 +3889,21 @@ function fillEventRemindOptions() {
     sel.innerHTML = Store.REMIND_DAY_CHOICES
         .map((o) => `<option value="${o.v}">${T(o.label)}</option>`)
         .join('');
-    // 默认给"当天"：加一件事却收不到任何回响，等于把提醒做成了摆设
-    if (Store.REMIND_DAY_CHOICES.some((o) => String(o.v) === String(keep))) sel.value = keep;
-    else sel.value = '0';
+
+    const n = Number(keep);
+    if (keep !== '' && Number.isFinite(n) && n > 0) {
+        // 老记录存的是 1/2/3/7/14 这种具体天数，现在没有对应的固定档了，
+        // 落到「自定天数」并把原来的数字填进去——不能让他的设置凭空变回当天
+        sel.value = String(Store.REMIND_CUSTOM);
+        const box = document.getElementById('ev-remind-days');
+        if (box) box.value = String(Math.min(Store.REMIND_DAY_MAX, n));
+    } else if (keep !== '' && (n === -1 || n === 0 || n === Store.REMIND_CUSTOM)) {
+        sel.value = keep;
+    } else {
+        // 默认给"当天"：加一件事却收不到任何回响，等于把提醒做成了摆设
+        sel.value = '0';
+    }
+    syncRemindDaysBox();
 }
 
 /**
@@ -3799,7 +3916,7 @@ function onEventRemindTimeChange() {
     const tip = document.getElementById('ev-tip');
     if (!hint) return;
 
-    const days = Number((document.getElementById('ev-remind') || {}).value);
+    const days = currentRemindDays();
     const clock = (document.getElementById('ev-remind-clock') || {}).value || '08:00';
     const dueT = (document.getElementById('ev-time') || {}).value || '';
 
@@ -3882,7 +3999,6 @@ function addEventFromForm() {
     const title = document.getElementById('ev-title');
     const date = document.getElementById('ev-date');
     const time = document.getElementById('ev-time');
-    const remind = document.getElementById('ev-remind');
     const tip = document.getElementById('ev-tip');
     const say = (msg, bad) => {
         if (!tip) return;
@@ -3905,7 +4021,7 @@ function addEventFromForm() {
         title: title.value,
         date: date.value,
         time: time ? time.value : '',
-        remindDays: remind ? remind.value : 0,
+        remindDays: currentRemindDays(),
         remindClock: (document.getElementById('ev-remind-clock') || {}).value || '08:00',
     });
     if (!ev) {
@@ -4186,7 +4302,7 @@ function annualStats() {
     const bestDay = [...byDay.entries()].sort((a, b) => b[1] - a[1])[0] || ['-', 0];
 
     const bestHours = Store.bestFocusHours(1);
-    const bestHour = bestHours.length ? `${pad(bestHours[0].hour)}:00` : '样本不足';
+    const bestHour = bestHours.length ? `${pad(bestHours[0].hour)}:00` : T('样本不足');
     const top = Store.topPlaces(7, 1)[0];
     const reviews = Store.data.reviews.filter((r) => r.done).length;
     const badges = Store.data.badges.length;
@@ -4195,20 +4311,20 @@ function annualStats() {
     return {
         abortRate,
         cells: [
-            { label: '累计专注', value: total, unit: '分钟' },
-            { label: '折合小时', value: hours, unit: '小时' },
-            { label: '有效天数', value: days, unit: '天' },
-            { label: '完成场次', value: done.length, unit: '次' },
+            { label: T('累计专注'), value: total, unit: T('分钟') },
+            { label: T('折合小时'), value: hours, unit: T('小时') },
+            { label: T('有效天数'), value: days, unit: T('天') },
+            { label: T('完成场次'), value: done.length, unit: T('次') },
             // 平均每场：总时长 ÷ 场次，和上面两个数能互相验算。
             // 12 项刚好排满长图的两列六行，不留空格
-            { label: '平均每场', value: Math.round(total / Math.max(1, done.length)), unit: '分钟' },
-            { label: '中断率', value: abortRate, unit: '%' },
-            { label: '当前等级', value: lv.name, unit: '' },
-            { label: '最专注的一天', value: bestDay[0], unit: `（${bestDay[1]} 分钟）` },
-            { label: '最稳的时段', value: bestHour, unit: '' },
-            { label: '最常分心去', value: top ? placeLabel(top) : '还没有记录', unit: top ? `（近 7 天 ${top.count} 次）` : '' },
-            { label: '复习完成', value: reviews, unit: '条' },
-            { label: '已解锁徽章', value: `${badges}/${badgeTotal}`, unit: '' },
+            { label: T('平均每场'), value: Math.round(total / Math.max(1, done.length)), unit: T('分钟') },
+            { label: T('中断率'), value: abortRate, unit: '%' },
+            { label: T('当前等级'), value: T(lv.name), unit: '' },
+            { label: T('最专注的一天'), value: bestDay[0], unit: T('（{n} 分钟）', { n: bestDay[1] }) },
+            { label: T('最稳的时段'), value: bestHour, unit: '' },
+            { label: T('最常分心去'), value: top ? placeLabel(top) : T('还没有记录'), unit: top ? T('（近 7 天 {n} 次）', { n: top.count }) : '' },
+            { label: T('复习完成'), value: reviews, unit: T('条') },
+            { label: T('已解锁徽章'), value: `${badges}/${badgeTotal}`, unit: '' },
         ],
     };
 }
@@ -4219,7 +4335,7 @@ function renderAnnual() {
 
     const st = annualStats();
     if (!st) {
-        box.innerHTML = `<p class="empty-tip">还没有完成的专注。做完一次，这一页就会长出数字。</p>`;
+        box.innerHTML = `<p class="empty-tip">${T('还没有完成的专注。做完一次，这一页就会长出数字。')}</p>`;
         return;
     }
 
@@ -4230,9 +4346,8 @@ function renderAnnual() {
         </div>`;
 
     box.innerHTML = st.cells.map(cell).join('')
-        + `<p class="annual-note">这些数字全部由本地会话记录算出，没有任何一项是估的。
-            想核对：点上面的「导出 CSV」，每一场专注对应一行。
-            ${st.abortRate >= 50 ? '中断率偏高，先把单次时长压到 15 分钟试试，别硬撑 25。' : ''}</p>`;
+        + `<p class="annual-note">${T('这些数字全部由本地会话记录算出，没有任何一项是估的。想核对：点上面的「导出 CSV」，每一场专注对应一行。')}
+            ${st.abortRate >= 50 ? T('中断率偏高，先把单次时长压到 15 分钟试试，别硬撑 25。') : ''}</p>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -4370,13 +4485,12 @@ function renderAbortInsight() {
     const pct = Math.round((top[1] / arr.length) * 100);
 
     box.innerHTML = `<p style="font-size:13px;line-height:1.9;color:var(--ink-2);">
-            近 14 天中断 <b>${arr.length}</b> 次，最常见的是「<b>${escapeHTML(top[0])}</b>」
-            （${top[1]} 次，${pct}%）。
+            ${T('近 14 天中断 {n} 次，最常见的是「{reason}」（{times} 次，{pct}%）。', { n: `<b>${arr.length}</b>`, reason: `<b>${escapeHTML(T(top[0]))}</b>`, times: top[1], pct })}
         </p>
         <p style="font-size:13px;line-height:1.9;color:var(--ink-2);margin-top:4px;">
-            ${ABORT_HINT[top[0]] || '原因分布已经记下来了，攒够两周再回来看趋势。'}
+            ${T(ABORT_HINT[top[0]] || '原因分布已经记下来了，攒够两周再回来看趋势。')}
         </p>
-        <button class="mini-btn" style="margin-top:6px;" onclick="aiExplainAborts()">让先生说一句</button>
+        <button class="mini-btn" style="margin-top:6px;" onclick="aiExplainAborts()">${T('让先生说一句')}</button>
         <div id="abort-ai-tip" style="font-size:13px;color:var(--ink-2);line-height:1.9;margin-top:8px;"></div>`;
 }
 
@@ -4742,7 +4856,7 @@ function renderGrowth() {
     const list = document.getElementById('badge-list');
     if (list) {
         list.innerHTML = owned.length
-            ? owned.map((b) => `<span class="badge badge-on" title="${b.desc}">${b.name}</span>`).join('')
+            ? owned.map((b) => `<span class="badge badge-on" title="${T(b.desc)}">${T(b.name)}</span>`).join('')
             : '<span class="badge-empty">' + T('还没有成就。完成一次专注，第一个就亮了。') + '</span>';
     }
 
@@ -4754,13 +4868,13 @@ function renderGrowth() {
         book.innerHTML = cat.map((b) => {
             const on = owned.indexOf(b) >= 0;
             const pct = b.want ? Math.min(100, Math.round((b.have / b.want) * 100)) : 0;
-            const now = on ? '已获得' : `${Math.min(b.have, b.want)} / ${b.want}${b.unit ? ' ' + b.unit : ''}`;
+            const now = on ? T('已获得') : `${Math.min(b.have, b.want)} / ${b.want}${b.unit ? ' ' + T(b.unit) : ''}`;
             return `<div class="badge-row${on ? ' is-on' : ''}">
                 <div class="badge-row-head">
-                    <span class="badge-row-name">${b.name}</span>
+                    <span class="badge-row-name">${T(b.name)}</span>
                     <span class="badge-row-now">${now}</span>
                 </div>
-                <div class="badge-row-desc">${b.desc}</div>
+                <div class="badge-row-desc">${T(b.desc)}</div>
                 <div class="badge-row-bar"><i style="width:${pct}%"></i></div>
             </div>`;
         }).join('');
@@ -4774,9 +4888,9 @@ function openBadgeBook() {
     const cat = Store.badgeCatalog ? Store.badgeCatalog() : [];
     const owned = (Store.data.badges || []).length;
     const rows = list ? list.innerHTML : '';
-    showModal(`全部成就 · ${owned} / ${cat.length}`, `
+    showModal(T('全部成就 · {a} / {b}', { a: owned, b: cat.length }), `
         <div class="badge-modal-body">${rows}</div>
-        <p class="badge-modal-tip">进度按真实记录算，不是估算。</p>`);
+        <p class="badge-modal-tip">${T('进度按真实记录算，不是估算。')}</p>`);
 }
 
 // ---------------------------------------------------------------------------
@@ -4931,114 +5045,97 @@ function markReviewed(id) {
 
 // 每日一签（第 40 项）：本地随机，不调模型，省额度
 //
-// 第 20 轮收窄：原来 117 条，大半是立志、功名、少年意气。放进「今日一句」
-// 这张卡里，上面是「4 天 / 2 小时 10 分」、下面是「孩儿立志出乡关」，
-// 两句话不在一个话语体系，读起来像两张卡的文案拼在一起。
-// 只留跟「坐下来、积累、惜时、做完」直接相关的 51 条，51 天不重样。
-// 增删只改这个数组，取句逻辑按 length 取模，不用同步改数。
-// 英文格言池。和中文那组不是一一对应：按同一口气写，
-// 宁可少几条，也不要那种一看就是从中文硬翻过来的句子
-const QUOTES_EN = [
-    'A thousand miles begins with a single step.',
-    'A tree you can barely embrace grew from a sprout.',
-    'Read widely, take little; store deep, release slowly.',
-    'Talent is accumulated, not granted.',
-    'Nothing you actually finish is lost.',
-    'Mountains refuse no dust; rivers refuse no drop.',
-    'Learn broadly, question closely, think carefully, act firmly.',
-    'Without study, ability does not widen.',
-    'Reading without thinking is blind; thinking without reading is empty.',
-    'What comes from paper stays shallow until your hands do it.',
-    'An old book bears a hundred readings.',
-    'The lamp at midnight, the rooster at dawn — that is when you read.',
-    'Young, you forget to study; old, you regret the delay.',
-    'An inch of time is not a small thing.',
-    'This hour will not come back.',
-    'What you leave unfinished today, you will not finish tomorrow.',
-    'Those who act arrive; those who walk reach.',
-    'Perseverance carries its own fragrance.',
-    'Everything begins; few see it through.',
-    'End as carefully as you began and nothing is ruined.',
-    'The road is long, but walking brings you there.',
-    'Better to weave a net than to envy the fish.',
-    'The blade is sharpened on the stone; the plum smells of the cold.',
-    'Steady, day after day, is still progress.',
-];
-
+// 每日一句：中英一一配对。
+//
+// 第 20 轮收窄过一次：原来 117 条，大半是立志、功名、少年意气，
+// 放进「今日一句」这张卡里和上面的数据不在一个话语体系。
+// 只留跟「坐下来、积累、惜时、做完」直接相关的，现在 54 对。
+//
+// 2026-12-02 改。原来两个独立池子（中文 51 条古文、英文 24 条自写），
+// 按日期取模各取各的：切到英文看到的是另一句话，同一个日子两种语言说的不是
+// 一件事。现在合成一张表，索引同一句，切语言只是换字段。
+//
+// 英文那半边不再"照着中文另写一句同气质的"，改成直接收英文原生名言
+// （Seneca、Franklin、Thoreau 这些都在公共领域），中文给译文。
+// 古文里翻不出味道的（骈句、典故）就不放了——用户也说了，中文只取有译文的。
+//
+// 增删只改这张表，取句按 length 取模，不用同步改数。
 const QUOTES = [
     // —— 坐得住：先把身子安定下来 ——
-    '板凳要坐十年冷，文章不写一句空。',
-    '知止而后有定，定而后能静，静而后能安。',
-    '读书切戒在慌忙，涵泳工夫兴味长。',
-    '静水流深，闻喧享静。',
-    '善弈者无通盘妙手。',
-    '只问耕耘，不问收获。',
+    { zh: "板凳要坐十年冷，文章不写一句空。", en: "A cold bench for ten years, not one empty sentence." },
+    { zh: "知止而后有定，定而后能静，静而后能安。", en: "Know where to stop, and the mind grows still; grow still, and you can rest." },
+    { zh: "读书切戒在慌忙，涵泳工夫兴味长。", en: "Never read in a hurry; the flavor comes from steeping." },
+    { zh: "静水流深。", en: "Still waters run deep." },
+    { zh: "只问耕耘，不问收获。", en: "Attend to the ploughing; do not haggle over the harvest." },
+    { zh: "把心收在此刻。", en: "Confine yourself to the present. — Marcus Aurelius" },
 
     // —— 积累：一天一点，不靠爆发 ——
-    '不积跬步，无以至千里。',
-    '合抱之木，生于毫末。',
-    '博观而约取，厚积而薄发。',
-    '聪明在于勤奋，天才在于积累。',
-    '明珠不莹，不发其光。',
-    '功不唐捐，玉汝于成。',
-    '山不让尘，川不辞盈。',
-    '学者用功，务在渐进而不已。',
-    '日就月将，学有缉熙于光明。',
-    '术业贵及时，勉之在青阳。',
+    { zh: "不积跬步，无以至千里。", en: "No thousand-mile road was walked in a single stride." },
+    { zh: "合抱之木，生于毫末。", en: "A tree too big to embrace grew from a sprout." },
+    { zh: "博观而约取，厚积而薄发。", en: "Read widely, take sparingly; store deeply, spend slowly." },
+    { zh: "天才不过是长久的耐心。", en: "Genius is only a greater aptitude for patience. — Buffon" },
+    { zh: "功不唐捐，玉汝于成。", en: "No effort is ever wasted; it comes back as what you become." },
+    { zh: "山不让尘，川不辞盈。", en: "Mountains refuse no dust; rivers refuse no drop." },
+    { zh: "学者用功，务在渐进而不已。", en: "Progress, not speed, is the thing." },
+    { zh: "日就月将，学有缉熙于光明。", en: "Day by day, month by month, the light grows." },
+    { zh: "心有所向，日复一日，必有精进。", en: "Steady, day after day, is still progress." },
+    { zh: "先是我们养成习惯，后来是习惯养成我们。", en: "First we form habits, then they form us." },
 
     // —— 读书与求学：把功夫用在方法上 ——
-    '博学之，审问之，慎思之，明辨之，笃行之。',
-    '非学无以广才，非志无以成学。',
-    '学而不思则罔，思而不学则殆。',
-    '唯真志于学者，乃能忘其苦而享其乐。',
-    '纸上得来终觉浅，绝知此事要躬行。',
-    '古人学问无遗力，少壮工夫老始成。',
-    '旧书不厌百回读，熟读深思子自知。',
-    '立身以立学为先，立学以读书为本。',
-    '君子之学必好问，问与学，相辅而行者也。',
-    '学向勤中得，萤窗万卷书。',
-    '三冬劳聚学，驷景重兼金。',
-    '求知，永远是开拓路上的最强动力。',
-    '苔花如米小，也学牡丹开。',
-    '粗缯大布裹生涯，腹有诗书气自华。',
-    '莫惮寒窗辛苦甚，闻鸡起舞是何人？',
+    { zh: "博学之，审问之，慎思之，明辨之，笃行之。", en: "Learn broadly, question closely, think carefully, judge clearly, act firmly. — Confucius" },
+    { zh: "非学无以广才，非志无以成学。", en: "Without study, ability does not widen; without resolve, study does not take root." },
+    { zh: "学而不思则罔，思而不学则殆。", en: "Reading without thinking is blind; thinking without reading is empty." },
+    { zh: "纸上得来终觉浅，绝知此事要躬行。", en: "What comes from paper stays shallow until your hands do it." },
+    { zh: "旧书不厌百回读，熟读深思子自知。", en: "An old book bears a hundred readings; read it deep and it speaks to you." },
+    { zh: "立身以立学为先，立学以读书为本。", en: "To stand firm, learn first; to learn, read first." },
+    { zh: "苔花如米小，也学牡丹开。", en: "Small as a moss flower, it still blooms like a peony." },
+    { zh: "粗缯大布裹生涯，腹有诗书气自华。", en: "Coarse cloth outside, a scholar's bearing within." },
+    { zh: "好记性不如烂笔头。", en: "The palest ink is better than the best memory." },
+    { zh: "知识就是力量。", en: "Knowledge is power. — Francis Bacon" },
+    { zh: "想轻松做到的事，得先下苦功学会。", en: "What we hope to do with ease, we must first learn to do with diligence. — Samuel Johnson" },
 
     // —— 惜时：今天这一小时不会回来 ——
-    '三更灯火五更鸡，正是男儿读书时。',
-    '黑发不知勤学早，白首方悔读书迟。',
-    '少年易老学难成，一寸光阴不可轻。',
-    '少年辛苦终身事，莫向光阴惰寸功。',
-    '盛年不重来，一日难再晨。及时当勉励，岁月不待人。',
-    '今天做不成的，明天也不会做好。',
+    { zh: "三更灯火五更鸡，正是男儿读书时。", en: "The midnight lamp and the dawn rooster — that is when you read." },
+    { zh: "黑发不知勤学早，白首方悔读书迟。", en: "Young, you forget to study early; old, you regret the delay." },
+    { zh: "少年易老学难成，一寸光阴不可轻。", en: "Youth fades fast, learning comes slow; not one inch of time is cheap." },
+    { zh: "盛年不重来，一日难再晨。", en: "The best years do not return; no day has a second morning." },
+    { zh: "一寸光阴一寸金。", en: "An inch of time is an inch of gold." },
+    { zh: "今天做不成的，明天也不会做好。", en: "What you leave unfinished today, you will not finish tomorrow." },
+    { zh: "不是我们的时间太少，而是浪费的太多。", en: "It is not that we have a short time to live, but that we waste much of it. — Seneca" },
+    { zh: "我们一再拖延的时候，日子正飞快过去。", en: "While we are postponing, life speeds by. — Seneca" },
+    { zh: "你爱惜生命吗？那就别浪费时间——时间是构成生命的材料。", en: "Dost thou love life? Then do not squander time, for that is the stuff life is made of. — Benjamin Franklin" },
+    { zh: "一个今天，抵两个明天。", en: "One today is worth two tomorrows. — Benjamin Franklin" },
 
     // —— 做完：开始了就别在半途停下 ——
-    '为者常成，行者常至。',
-    '行之苟有恒，久久自芬芳。',
-    '靡不有初，鲜克有终。',
-    '慎终如始，则无败事。',
-    '路虽远，行则将至；事虽难，做则必成。',
-    '与其临渊羡鱼，不如退而结网。',
-    '君子藏器于身，待时而动。',
-    '千淘万漉虽辛苦，吹尽狂沙始到金。',
-    '咬定青山不放松，立根原在破岩中。千磨万击还坚劲，任尔东西南北风。',
-    '宝剑锋从磨砺出，梅花香自苦寒来。',
-    '胜利者往往是从坚持最后五分钟的时间中得来成功。',
-    '行远必自迩，登高必自卑。',
-    '心有所向，日复一日，必有精进。',
-    '衣带渐宽终不悔，为伊消得人憔悴。',
-
+    { zh: "为者常成，行者常至。", en: "Those who act arrive; those who walk reach." },
+    { zh: "行之苟有恒，久久自芬芳。", en: "Perseverance carries its own fragrance." },
+    { zh: "靡不有初，鲜克有终。", en: "Everything begins; few see it through." },
+    { zh: "慎终如始，则无败事。", en: "End as carefully as you began, and nothing is ruined." },
+    { zh: "路虽远，行则将至；事虽难，做则必成。", en: "The road is long, but walking brings you there; the work is hard, but doing finishes it." },
+    { zh: "与其临渊羡鱼，不如退而结网。", en: "Better to weave a net than to envy the fish." },
+    { zh: "宝剑锋从磨砺出，梅花香自苦寒来。", en: "The blade is sharpened on the stone; the plum smells of the cold." },
+    { zh: "行远必自迩，登高必自卑。", en: "To go far, start near; to climb high, start low." },
+    { zh: "小斧不停砍，橡树也能倒。", en: "Little strokes fell great oaks. — Benjamin Franklin" },
+    { zh: "领先的秘诀，是先开始。", en: "The secret of getting ahead is getting started. — Mark Twain" },
+    { zh: "走得慢不要紧，别停下。", en: "It does not matter how slowly you go as long as you do not stop." },
+    { zh: "图难于其易，为大于其细。", en: "Do the difficult things while they are easy, and the great things while they are small. — Lao Tzu" },
+    { zh: "知道为什么而活的人，几乎能忍受任何一种活法。", en: "He who has a why to live can bear almost any how. — Nietzsche" },
+    { zh: "没有热情，成不了大事。", en: "Nothing great was ever achieved without enthusiasm. — Ralph Waldo Emerson" },
+    { zh: "能做，或者梦想能做，就开始做。", en: "Whatever you can do, or dream you can, begin it. — Goethe" },
+    { zh: "不能主宰自己的人，算不上自由。", en: "No man is free who is not master of himself. — Epictetus" },
+    { zh: "忙碌本身不算数，蚂蚁也很忙。要问的是：在忙什么。", en: "It is not enough to be busy. So are the ants. The question is: what are we busy about? — Thoreau" },
 ];
+
 function showDailyQuote() {
     const box = document.getElementById('quote-box');
     if (box) {
         const d = new Date();
         // 用「年月日」拼一个稳定的序号：同一天刷新几次都是同一句。
         // 372 和 31 只要求大于实际取值（闰年 366 天 / 12 个月），不用精确
-        // 英文模式换一套，不翻中文诗：把「不积跬步」译成英文读起来要么生硬，
-        // 要么丢掉原意。宁可另写一组同气质的英文格言，也不做逐字翻译
-        const pool = (window.I18N && I18N.isEnglish() && QUOTES_EN.length) ? QUOTES_EN : QUOTES;
-        const idx = (d.getFullYear() * 372 + d.getMonth() * 31 + d.getDate()) % pool.length;
-        box.innerText = pool[idx];
+        // 中英是同一句的两种写法，索引算一次就够：切语言换的是字段，不是句子
+        const idx = (d.getFullYear() * 372 + d.getMonth() * 31 + d.getDate()) % QUOTES.length;
+        const q = QUOTES[idx];
+        box.innerText = (window.I18N && I18N.isEnglish()) ? (q.en || q.zh) : q.zh;
     }
 
     // 语录下面那块本周数据。数字在 store 里算，这里只负责画

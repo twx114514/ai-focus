@@ -285,6 +285,19 @@ button {
     font-size: 28px;
     color: #c84b31;
     font-weight: bold;
+    /* 圆环内径只有 180px，英文「Click to focus」按 28px 排能到 200px，
+       左右两头会压在环上。给个上限并允许折行，比让字压在环上强 */
+    max-width: 150px;
+    line-height: 1.15;
+    text-align: center;
+    white-space: normal;
+}
+
+/* 英文比中文长一截：同样一句话，中文 4 个字、英文 13 个字符。
+   按 19px 排能落在 130px 左右，倒计时（25:00）也不至于看着太小 */
+html[lang="en-US"] .focus-text {
+    font-size: 19px;
+    letter-spacing: 0;
 }
 
 /* 大数字看板 */
@@ -582,6 +595,11 @@ button {
 
     .focus-text {
         font-size: 22px;
+        max-width: 118px;
+    }
+    /* 160px 的环里，英文那 13 个字符只剩 118px 可用，16px 刚好一行 */
+    html[lang="en-US"] .focus-text {
+        font-size: 16px;
     }
     /* 重新计算SVG半径 (160px的一半减去border) */
     circle {
@@ -903,10 +921,22 @@ button {
     font-family: inherit;
 }
 
-.event-remind-row .er-hint {
+/* 「自定天数」才出现的那个数字框。窄一点，旁边紧跟一个「天前」——
+   光看数字 7 不知道是 7 号还是 7 天 */
+.event-remind-row .er-days {
+    width: 68px;
+    text-align: center;
+}
+
+.event-remind-row .er-days-unit {
     font-size: 12px;
     color: var(--ink-3);
-    flex: 1 1 auto;
+    margin-left: -4px;
+}
+
+.event-remind-row .er-hint {
+    font-size: 12px;
+    color: var(--ink-3);    flex: 1 1 auto;
     min-width: 0;
 }
 

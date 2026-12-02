@@ -281,7 +281,8 @@ app.whenReady().then(async () => {
         closeModal();
         return g;
     })()`);
-    ok('五个胶囊在同一行', new Set(modal.chips).size === 1 && modal.chips.length === 5, JSON.stringify(modal.chips));
+    // 2026-12-02：档位改成 5/10/15/20/30/45/60/90 八档，断言跟着数字走
+    ok('八个胶囊在同一行', new Set(modal.chips).size === 1 && modal.chips.length === 8, JSON.stringify(modal.chips));
     ok('自定义框和胶囊同一行（不再掉到第二行）',
         modal.customTop !== null && modal.customTop === modal.chips[0], `${modal.customTop} vs ${modal.chips[0]}`);
     ok('确认入定与我知道了并排（两个按钮）', modal.n === 2, modal.n);

@@ -136,14 +136,15 @@ app.whenReady().then(async () => {
     const quotes = await js(`(function(){
         const box = document.getElementById('quote-box');
         return {
+            // 2026-12-02 起 QUOTES 是 { zh, en } 配对表，不再是一串字符串
             total: QUOTES.length,
-            uniq: new Set(QUOTES).size,
-            empty: QUOTES.filter(q => !q || !q.trim()).length,
-            longest: Math.max(...QUOTES.map(q => q.length)),
+            uniq: new Set(QUOTES.map(q => q.zh)).size,
+            empty: QUOTES.filter(q => !q || !q.zh || !q.zh.trim() || !q.en || !q.en.trim()).length,
+            longest: Math.max(...QUOTES.map(q => q.zh.length)),
             today: box ? box.innerText.trim() : null,
-            inPool: box ? QUOTES.includes(box.innerText.trim()) : false,
+            inPool: box ? QUOTES.some(q => q.zh === box.innerText.trim() || q.en === box.innerText.trim()) : false,
             // 第 20 轮：语录只留跟专注相关的，立志/功名类不该再混进来
-            offTopic: QUOTES.filter(q => /功名|誓不还|少年侠气|一诺千金|壮气|青云之志/.test(q)),
+            offTopic: QUOTES.filter(q => /功名|誓不还|少年侠气|一诺千金|壮气|青云之志/.test(q.zh)),
         };
     })()`);
     log('---- 每日一句 ----');
@@ -163,7 +164,7 @@ app.whenReady().then(async () => {
         for (let i = 0; i < 50; i++) {
             const d = new Date(base.getTime() + i * 86400000);
             const idx = (d.getFullYear() * 372 + d.getMonth() * 31 + d.getDate()) % QUOTES.length;
-            seen.add(QUOTES[idx]);
+            seen.add(QUOTES[idx].zh);
         }
         return { days: 50, distinct: seen.size };
     })()`);
@@ -200,7 +201,7 @@ app.whenReady().then(async () => {
             return Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100;
         };
 
-        const long = QUOTES.reduce((a, b) => a.length > b.length ? a : b);
+        const long = QUOTES.reduce((a, b) => a.zh.length > b.zh.length ? a : b).zh;
         const old = box.innerText;
         box.innerText = long;
         const r = box.getBoundingClientRect();

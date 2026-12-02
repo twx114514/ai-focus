@@ -44,7 +44,9 @@
                 // 界面语言。只有 zh-CN / en-US 两份；存的是 id 不是名字，
                 // 名字会随翻译变，id 不会
                 lang: 'zh-CN',
-                focusMin: 25,
+                // 默认一档跟入定确认框里的选项对齐（5/10/15/20/30/45/60/90），
+                // 原来写 25 会让头一次打开时多蹦出一个 25 的胶囊
+                focusMin: 30,
                 breakMin: 5,
                 dailyGoalMin: 120,
                 weeklyGoalMin: 750,
@@ -776,12 +778,16 @@
         // 空态写「—」不写 0：一周零分钟不是"成绩是零"，是"还没开始"，
         // 摆两个 0 在那儿只会让人不想再打开
         if (c.minutes === 0) {
-            return { days: '—', dur: '—', sub: '坐下来 25 分钟，这里就有话说', tone: 'idle' };
+            return { days: '—', dur: '—', sub: (window.I18N ? I18N.t('坐下来 25 分钟，这里就有话说') : '坐下来 25 分钟，这里就有话说'), tone: 'idle' };
         }
 
         const h = Math.floor(c.minutes / 60);
         const m = c.minutes % 60;
-        const dur = h ? `${h} 小时${m ? ' ' + m + ' 分' : ''}` : `${m} 分钟`;
+        // 时长要跟着界面语言走：这里是拼出来的，字典整段匹配管不到
+        const tr = (k, v) => (window.I18N ? I18N.t(k, v) : k);
+        const dur = h
+            ? tr('{h} 小时', { h }) + (m ? ' ' + tr('{n} 分', { n: m }) : '')
+            : tr('{n} 分钟', { n: m });
         const days = c.days || 0;
 
         let sub;
@@ -791,17 +797,17 @@
                 ? `你 ${c.bestHour.hour}–${c.bestHour.hour + 1} 点最坐得住`
                 : `最长一场 ${c.longest} 分钟`;
         } else if (w.deltaPct === 0) {
-            sub = '和上周同期持平';
+            sub = (window.I18N ? I18N.t('和上周同期持平') : '和上周同期持平');
         } else if (w.deltaPct > 0) {
-            sub = `比上周同期多 ${w.deltaPct}%`;
+            sub = window.I18N ? I18N.t('比上周同期多 {n}%', { n: w.deltaPct }) : `比上周同期多 ${w.deltaPct}%`;
         } else {
-            sub = `比上周同期少 ${Math.abs(w.deltaPct)}%`;
+            sub = window.I18N ? I18N.t('比上周同期少 {n}%', { n: Math.abs(w.deltaPct) }) : `比上周同期少 ${Math.abs(w.deltaPct)}%`;
         }
 
         // 一天没缺的时候说这句。它比再报一遍百分比有分量，
         // 所以放在最后覆盖前面算出来的 sub
         if (days >= w.daysPassed && w.daysPassed >= 3) {
-            sub = '一天都没落下';
+            sub = (window.I18N ? I18N.t('一天都没落下') : '一天都没落下');
         }
 
         return { days, dur, sub, tone: 'ok' };
@@ -1039,15 +1045,20 @@
     // 2026-12-01 之前只有「提前 N 分钟」一个下拉，整天事件还被写死 8:00——
     // 用户要的「提前一周的晚上八点提醒我交材料」表达不出来。分钟偏移也
     // 天然错：提前一天是 1440，跨月跨年还得自己数。
+    // 2026-12-02：天数不再只给 1/2/3/7/14 几档，用户要自己填。
+    // 下拉只留三种语义：不提醒、当天、自定天数（选第三种才让人填数字）。
+    // remindDays 存的一直是数字，所以模型没变，变的只是入口。
     const REMIND_DAY_CHOICES = [
         { v: -1, label: '不提醒' },
         { v: 0, label: '当天' },
-        { v: 1, label: '提前 1 天' },
-        { v: 2, label: '提前 2 天' },
-        { v: 3, label: '提前 3 天' },
-        { v: 7, label: '提前 1 周' },
-        { v: 14, label: '提前 2 周' },
+        { v: -2, label: '自定天数' },
     ];
+
+    /** 选「自定天数」时下拉的值。和 remindDays 的存储值分开，免得 -2 写进数据 */
+    const REMIND_CUSTOM = -2;
+    const REMIND_DAY_MIN = 1;
+    const REMIND_DAY_MAX = 365;
+    const DEFAULT_REMIND_DAYS = 3;
 
     const DEFAULT_REMIND_CLOCK = '08:00';
 
@@ -1141,6 +1152,21 @@
         return d;
     }
 
+    /**
+     * 提醒天数归一化。
+     *
+     * 界面下拉用 -2 表示「自定天数」，那个值只是入口状态、不该落盘。
+     * 负数一律当「不提醒」，正数夹到 365 天以内——填 9999 天等于永远不提醒，
+     * 但页面上还写着"已开启提醒"，比不提醒更误导。
+     */
+    function normRemindDays(v) {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return 0;
+        const d = Math.round(n);
+        if (d < 0) return -1;
+        return Math.min(REMIND_DAY_MAX, d);
+    }
+
     function addEvent(input) {
         const t = String((input && input.title) || '').trim();
         const date = String((input && input.date) || '').slice(0, 10);
@@ -1156,7 +1182,7 @@
             title: t.slice(0, 60),
             date,
             time: /^\d{2}:\d{2}$/.test(time) ? time : '',
-            remindDays: Number.isFinite(daysIn) ? Math.max(-1, Math.round(daysIn)) : 0,
+            remindDays: Number.isFinite(daysIn) ? normRemindDays(daysIn) : 0,
             remindClock: /^\d{2}:\d{2}$/.test(clockIn) ? clockIn : DEFAULT_REMIND_CLOCK,
             note: String((input && input.note) || '').slice(0, 120),
             done: false,
@@ -1184,7 +1210,7 @@
             ev.time = /^\d{2}:\d{2}$/.test(s) ? s : '';
         }
         if (p.remindDays != null && Number.isFinite(Number(p.remindDays))) {
-            ev.remindDays = Math.max(-1, Math.round(Number(p.remindDays)));
+            ev.remindDays = normRemindDays(p.remindDays);
         }
         if (p.remindClock != null) {
             const c = String(p.remindClock);
@@ -1597,6 +1623,7 @@
         events, addEvent, updateEvent, removeEvent, eventDue, eventRemindAt,
         eventsToday, eventsOverdue, checkRemind,
         REMIND_DAY_CHOICES, DEFAULT_REMIND_CLOCK,
+        REMIND_CUSTOM, REMIND_DAY_MIN, REMIND_DAY_MAX, DEFAULT_REMIND_DAYS,
         exportCSV, exportJSON, clearAll, clearRecords,
         importJSON, recoverZombies,
         get data() { return data; },
