@@ -133,6 +133,19 @@ app.whenReady().then(async () => {
             await collect(pane[1]);
         }
 
+        // AI 面板是右下角的浮层，不在任何页签里，得单独点开
+        try {
+            const opened = await js(`(function(){
+                var f = document.getElementById('ai-fab');
+                var p = document.getElementById('ai-panel');
+                if (f) f.click(); else if (p) p.classList.add('show');
+                return p ? p.classList.contains('show') : 'none';
+            })()`);
+            log('AI 面板打开: ' + opened);
+        } catch (e) { log('!! AI 面板打开失败 ' + e.message); }
+        await wait(700);
+        await collect('浮层:AI 面板');
+
         // 弹窗：入定确认、点叉的询问、专注中的退出确认
         const modals = [
             ['入定确认', `(function(){ try { startPomodoro(document.querySelector('.focus-wrapper')); } catch(e) { return 'E:' + e.message; } return 1; })()`],

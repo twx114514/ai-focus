@@ -21,6 +21,10 @@
         return;
     }
 
+    // 翻译。这个文件是独立模块，不共享 main.js 的作用域，自己带一个。
+    // 查不到就回落原文——和 i18n.js 的约定一致，漏翻显示中文而不是键名
+    const T = (str, vars) => (window.I18N ? window.I18N.t(str, vars) : str);
+
     const state = { mode: 'byok', hasKey: false, source: 'none', providers: [] };
     let fab, panel;
     let elProvider, elModel, elModelList, elUrlWrap, elUrl, elKeyWrap, elKey, elDesc, msgBox;
@@ -76,38 +80,38 @@
         fab.id = 'ai-fab';
         fab.type = 'button';
         fab.textContent = '✦';
-        fab.title = '连接 AI（填 API Key）';
+        fab.title = T('连接 AI（填 API Key）');
         fab.addEventListener('click', () => panel.classList.toggle('show'));
         document.body.appendChild(fab);
 
         panel = document.createElement('div');
         panel.id = 'ai-panel';
         panel.innerHTML = `
-            <h4>连接 AI</h4>
+            <h4>${T('连接 AI')}</h4>
             <p id="ai-panel-desc"></p>
 
-            <label class="lbl" for="ai-provider">模型厂商</label>
+            <label class="lbl" for="ai-provider">${T('模型厂商')}</label>
             <select id="ai-provider"></select>
 
-            <label class="lbl" for="ai-model">模型</label>
+            <label class="lbl" for="ai-model">${T('模型')}</label>
             <input id="ai-model" list="ai-model-list" autocomplete="off" spellcheck="false">
             <datalist id="ai-model-list"></datalist>
             <div class="hint" id="ai-model-hint"></div>
 
             <div id="ai-url-wrap" style="display:none;">
-                <label class="lbl" for="ai-baseurl">接口地址</label>
-                <input id="ai-baseurl" placeholder="https://你的服务/v1" autocomplete="off" spellcheck="false">
+                <label class="lbl" for="ai-baseurl">${T('接口地址')}</label>
+                <input id="ai-baseurl" placeholder="${T('https://你的服务/v1')}" autocomplete="off" spellcheck="false">
             </div>
 
             <div id="ai-key-wrap">
                 <label class="lbl" for="ai-key-input">API Key</label>
-                <input id="ai-key-input" type="password" placeholder="粘贴你的 API Key" autocomplete="off" spellcheck="false">
+                <input id="ai-key-input" type="password" placeholder="${T('粘贴你的 API Key')}" autocomplete="off" spellcheck="false">
                 <div class="hint" id="ai-key-hint"></div>
             </div>
 
             <div class="row">
-                <button type="button" id="ai-btn-save" class="primary">保存</button>
-                <button type="button" id="ai-btn-clear">清除 Key</button>
+                <button type="button" id="ai-btn-save" class="primary">${T('保存')}</button>
+                <button type="button" id="ai-btn-clear">${T('清除 Key')}</button>
             </div>
             <div class="msg" id="ai-panel-msg"></div>
         `;
@@ -152,26 +156,27 @@
         // 只有"自定义"才显示地址框
         const needUrl = preset.id === 'custom';
         elUrlWrap.style.display = needUrl ? '' : 'none';
-        elUrl.placeholder = needUrl ? 'https://你的服务/v1' : preset.baseUrl;
+        elUrl.placeholder = needUrl ? T('https://你的服务/v1') : preset.baseUrl;
 
         // 本地模型不需要 Key，整块藏起来，少一个让人困惑的输入框
         elKeyWrap.style.display = preset.needsKey ? '' : 'none';
-        elKey.placeholder = preset.needsKey ? '粘贴 API Key' : '';
+        elKey.placeholder = preset.needsKey ? T('粘贴 API Key') : '';
 
         const keyHint = panel.querySelector('#ai-key-hint');
-        if (keyHint) keyHint.textContent = preset.keyHint || '';
+        // keyHint 是主进程 providers.js 里的原文（中文），翻译在前端做
+        if (keyHint) keyHint.textContent = preset.keyHint ? T(preset.keyHint) : '';
 
         const modelHint = panel.querySelector('#ai-model-hint');
         if (modelHint) {
             modelHint.textContent = preset.id === 'custom'
-                ? '填你的服务支持的模型名'
-                : (preset.models.length ? '可以直接输入，不限于上面这些' : '');
+                ? T('填你的服务支持的模型名')
+                : (preset.models.length ? T('可以直接输入，不限于上面这些') : '');
         }
 
         if (!opts || !opts.keepModel) {
             elModel.value = preset.defaultModel || '';
         }
-        elModel.placeholder = preset.defaultModel || '填这个服务支持的模型名';
+        elModel.placeholder = preset.defaultModel || T('填这个服务支持的模型名');
         if (!opts || !opts.keepUrl) {
             elUrl.value = '';
         }
@@ -180,11 +185,11 @@
     async function onSave() {
         const pid = elProvider.value;
         const preset = state.providers.find((p) => p.id === pid);
-        if (!preset) { setMsg('厂商列表没加载出来，重开一次试试。', 'err'); return; }
+        if (!preset) { setMsg(T('厂商列表没加载出来，重开一次试试。'), 'err'); return; }
 
         const btn = panel.querySelector('#ai-btn-save');
         btn.disabled = true;
-        setMsg('保存中…');
+        setMsg(T('保存中…'));
 
         try {
             // 先落设置（厂商 + 模型 + 地址），再存 Key。
@@ -192,10 +197,10 @@
             const r1 = await window.ai.setProvider(pid, elModel.value.trim(), elUrl.value.trim());
             if (!r1.ok) {
                 const map = {
-                    BAD_URL: '接口地址要以 http:// 或 https:// 开头',
-                    BAD_PROVIDER: '这个厂商不存在',
+                    BAD_URL: T('接口地址要以 http:// 或 https:// 开头'),
+                    BAD_PROVIDER: T('这个厂商不存在'),
                 };
-                setMsg(map[r1.code] || ('保存失败：' + r1.message), 'err');
+                setMsg(map[r1.code] || T('保存失败：{msg}', { msg: r1.message }), 'err');
                 return;
             }
 
@@ -204,20 +209,20 @@
                 const r2 = await window.ai.saveKey(key, pid);
                 if (!r2.ok) {
                     const map = {
-                        FORMAT: r2.message || 'Key 格式不对',
-                        NO_ENCRYPT: '当前系统不支持安全存储，Key 无法保存。请检查系统权限。',
-                        EMPTY: 'Key 不能为空。',
+                        FORMAT: r2.message || T('Key 格式不对'),
+                        NO_ENCRYPT: T('当前系统不支持安全存储，Key 无法保存。请检查系统权限。'),
+                        EMPTY: T('Key 不能为空。'),
                     };
-                    setMsg(map[r2.code] || ('保存失败：' + r2.message), 'err');
+                    setMsg(map[r2.code] || T('保存失败：{msg}', { msg: r2.message }), 'err');
                     return;
                 }
                 elKey.value = '';  // 存完立刻从输入框抹掉，避免被截图
             }
 
             setMsg((preset.needsKey
-                ? (key ? '已保存。这台电脑上的其他账户无法解密它。' : '已切换，沿用之前存的 Key。')
-                : '已切换到本地模型，不需要 Key。')
-                + (r1.warning ? ' 注意：' + r1.warning : ''), 'ok');
+                ? (key ? T('已保存。这台电脑上的其他账户无法解密它。') : T('已切换，沿用之前存的 Key。'))
+                : T('已切换到本地模型，不需要 Key。'))
+                + (r1.warning ? ' ' + T('注意：{msg}', { msg: r1.warning }) : ''), 'ok');
             await refresh();
         } finally {
             btn.disabled = false;
@@ -227,7 +232,7 @@
     async function onClear() {
         await window.ai.clearKey(elProvider.value);
         elKey.value = '';
-        setMsg('已清除这一家的 Key。', 'ok');
+        setMsg(T('已清除这一家的 Key。'), 'ok');
         await refresh();
     }
 
@@ -264,11 +269,11 @@
                     models: ['glm-4-flash'], defaultModel: 'glm-4-flash',
                     needsKey: true, keyHint: '',
                 }];
-                setMsg('厂商列表没加载出来，先按智谱 GLM 兜底。重启应用可恢复。', 'err');
+                setMsg(T('厂商列表没加载出来，先按智谱 GLM 兜底。重启应用可恢复。'), 'err');
             }
 
             elProvider.innerHTML = state.providers
-                .map((p) => `<option value="${p.id}">${p.name}${p.needsKey ? '' : '（无需 Key）'}</option>`)
+                .map((p) => `<option value="${p.id}">${T(p.name)}${p.needsKey ? '' : T('（无需 Key）')}</option>`)
                 .join('');
         }
 
@@ -285,19 +290,21 @@
         }
 
         if (state.mode === 'local') {
-            elDesc.textContent = '当前使用内置的 AI 服务。也可以换成你自己的账号，填一次就覆盖。';
+            elDesc.textContent = T('当前使用内置的 AI 服务。也可以换成你自己的账号，填一次就覆盖。');
             return;
         }
 
         const preset = currentPreset();
         if (state.hasKey) {
-            elDesc.textContent = `已连接 ${st.providerName} · ${st.model}。`;
-            elKey.placeholder = '粘贴新的 Key 可覆盖旧的';
+            elDesc.textContent = T('已连接 {provider} · {model}。', { provider: T(st.providerName), model: st.model });
+            elKey.placeholder = T('粘贴新的 Key 可覆盖旧的');
         } else if (preset && preset.needsKey === false) {
-            elDesc.textContent = `使用本地模型 ${st.model}，不联网、不需要 Key。`;
+            elDesc.textContent = T('使用本地模型 {model}，不联网、不需要 Key。', { model: st.model });
         } else {
-            elDesc.textContent = `AI 功能需要一个 API Key。${preset ? '去 ' + preset.name + ' 申请，' : ''}不填也能用计时和统计。`;
-            elKey.placeholder = '粘贴你的 API Key';
+            elDesc.textContent = T('AI 功能需要一个 API Key。{go}不填也能用计时和统计。', {
+                go: preset ? T('去 {name} 申请，', { name: preset.name }) : '',
+            });
+            elKey.placeholder = T('粘贴你的 API Key');
         }
     }
 

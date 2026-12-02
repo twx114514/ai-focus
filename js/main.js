@@ -443,8 +443,8 @@ function loadAbout() {
 function openDataDir() {
     if (!window.host || !window.host.openDataDir) return;
     window.host.openDataDir().then((r) => {
-        if (r && r.ok === false) showModal('打不开数据目录', `<p>${escapeHTML(r.message || '系统没让打开')}</p>
-            <p style="font-size:13px;color:#666;margin-top:8px;">自己找：设置页上面那行「数据目录」就是完整路径。</p>`);
+        if (r && r.ok === false) showModal(T('打不开数据目录'), `<p>${escapeHTML(r.message || T('系统没让打开'))}</p>
+            <p style="font-size:13px;color:#666;margin-top:8px;">${T('自己找：设置页上面那行「数据目录」就是完整路径。')}</p>`);
     }).catch(() => { });
 }
 
@@ -521,7 +521,7 @@ function setupHost() {
                 el.checked = false;
                 el.disabled = true;
                 const tip = el.parentElement;
-                if (tip) tip.title = '开发模式下不写系统注册表，打包成 exe 后才生效';
+                if (tip) tip.title = T('开发模式下不写系统注册表，打包成 exe 后才生效');
             }
         }).catch(() => { });
     }
@@ -653,7 +653,7 @@ function ensureModalCloseButton() {
         content.appendChild(base);
     }
     base.className = 'btn-red';
-    base.textContent = '我知道了';
+    base.textContent = T('我知道了');
     base.onclick = closeModal;
     base.style.marginLeft = '0';
     return base;
@@ -888,7 +888,7 @@ function finishTTS(ok) {
         const hint = document.createElement('span');
         hint.className = 'tts-hint';
         hint.style.cssText = 'font-size:12px;color:#c84b31;margin-left:4px;';
-        hint.textContent = '（本机没有中文语音包，此项不可用）';
+        hint.textContent = T('（本机没有中文语音包，此项不可用）');
         label.appendChild(hint);
     }
 }
@@ -946,7 +946,7 @@ function suggestFocusMinutes() {
 function startPomodoro(element, opts) {
     if (isFocusing) {
         // 正在专注时再点一次 = 主动中断
-        if (confirm('正在专注中。要提前结束吗？本次会计为「中断」，不计入连续打卡。')) {
+        if (confirm(T('正在专注中。要提前结束吗？本次会计为「中断」，不计入连续打卡。'))) {
             finishPomodoro(true);
         }
         return;
@@ -1174,7 +1174,7 @@ function finishPomodoro(aborted) {
 
     const text = document.getElementById('focus-time-text');
     const circle = document.getElementById('focus-progress-circle');
-    if (text) text.innerText = '点击入定';
+    if (text) text.innerText = T('点击入定');
     if (circle) circle.style.strokeDashoffset = 0;
     setStatus('就绪', '#5a5148');
     clearWarning();
@@ -1204,26 +1204,28 @@ function finishPomodoro(aborted) {
         const modeNote = (!brief && minutes > 0 && mode === 'gentle')
             ? '（佛系口径：中断也按计划时长计入）'
             : '';
-        showModal('为什么停下来', `
+        // onclick 里那个中文是存进 reason 字段的值，不能翻——翻了以后
+        // 归因统计和历史记录会对不上；按钮上显示的文字才翻
+        showModal(T('为什么停下来'), `
             <p>${brief
-                ? '这次不到 1 分钟，不计入统计。'
+                ? T('这次不到 1 分钟，不计入统计。')
                 : (zeroed
-                    ? `这次走了 ${rawMin} 分钟，但按严苛口径，中断的这一场不计分钟，也不计入连续打卡。`
-                    : `这次记 <b>${minutes}</b> 分钟，计为中断，不计入连续打卡。${modeNote}`)}</p>
-            <p style="font-size:13px;color:#666;margin:14px 0 10px;">选一个。攒够两周，能看出问题到底在哪。</p>
+                    ? T('这次走了 {n} 分钟，但按严苛口径，中断的这一场不计分钟，也不计入连续打卡。', { n: rawMin })
+                    : T('这次记 {n} 分钟，计为中断，不计入连续打卡。', { n: `<b>${minutes}</b>` }) + T(modeNote))}</p>
+            <p style="font-size:13px;color:#666;margin:14px 0 10px;">${T('选一个。攒够两周，能看出问题到底在哪。')}</p>
             <div class="btn-group">
-                <button type="button" onclick="pickAbortReason('困了')">困了</button>
-                <button type="button" onclick="pickAbortReason('被打断')">被人打断</button>
-                <button type="button" onclick="pickAbortReason('不想做')">不想做这件事</button>
-                <button type="button" onclick="pickAbortReason('计划有变')">计划有变</button>
+                <button type="button" onclick="pickAbortReason('困了')">${T('困了')}</button>
+                <button type="button" onclick="pickAbortReason('被打断')">${T('被人打断')}</button>
+                <button type="button" onclick="pickAbortReason('不想做')">${T('不想做这件事')}</button>
+                <button type="button" onclick="pickAbortReason('计划有变')">${T('计划有变')}</button>
             </div>
-            <p style="font-size:12px;color:#999;margin-top:14px;">不选也行，直接点「我知道了」。</p>
+            <p style="font-size:12px;color:#999;margin-top:14px;">${T('不选也行，直接点「我知道了」。')}</p>
         `);
     } else {
-        showModal('入定完成', `
-            <p style="font-size:15px;">完成一次 <b>${minutes}</b> 分钟专注：<b>${escapeHTML(focusState.task)}</b></p>
-            <p style="font-size:13px;color:#666;margin-top:10px;">本次分心 <b>${countDistractions(focusState.sessionId)}</b> 次。</p>
-            <p style="font-size:13px;color:#666;margin-top:6px;">连续打卡：<b>${Store.data.streak.days}</b> 天｜累计：<b>${Store.level().total}</b> 分钟</p>
+        showModal(T('入定完成'), `
+            <p style="font-size:15px;">${T('完成一次 {n} 分钟专注：{task}', { n: `<b>${minutes}</b>`, task: `<b>${escapeHTML(focusState.task)}</b>` })}</p>
+            <p style="font-size:13px;color:#666;margin-top:10px;">${T('本次分心 {n} 次。', { n: `<b>${countDistractions(focusState.sessionId)}</b>` })}</p>
+            <p style="font-size:13px;color:#666;margin-top:6px;">${T('连续打卡：{d} 天｜累计：{total} 分钟', { d: `<b>${Store.data.streak.days}</b>`, total: `<b>${Store.level().total}</b>` })}</p>
         `);
         // 设置里有 breakMin，但一直没有入口——专注完只听到一句"休息一下"，
         // 然后人就真的休息到天亮了。给一个直接开始的按钮。
@@ -1243,14 +1245,14 @@ function finishPomodoro(aborted) {
             const p = document.createElement('p');
             p.style.cssText = 'margin-top:14px;padding:10px 12px;border-left:3px solid #c84b31;'
                 + 'background:rgba(200,75,49,.06);font-size:13px;line-height:1.8;';
-            p.textContent = '奖励解锁：' + reward;
+            p.textContent = T('奖励解锁：{name}', { name: reward });
             body.appendChild(p);
         }
 
         if (isLong && body) {
             const tag = document.createElement('p');
             tag.style.cssText = 'font-size:12px;color:var(--ink-3);margin-top:10px;';
-            tag.textContent = `今天第 ${doneToday} 个，来个长一点的。`;
+            tag.textContent = T('今天第 {n} 个，来个长一点的。', { n: doneToday });
             body.appendChild(tag);
         }
 
@@ -1259,11 +1261,11 @@ function finishPomodoro(aborted) {
         // 摆在边上比摆在上边更容易点到
         const restBtn = document.createElement('button');
         restBtn.className = 'mini-btn';
-        restBtn.textContent = `休息 ${restMin} 分钟`;
+        restBtn.textContent = T('休息 {n} 分钟', { n: restMin });
         restBtn.onclick = () => startBreak(restMin);
         modalActions(restBtn);
 
-        speak('入定完成，休息一下。');
+        speak(T('入定完成，休息一下。'));
     }
 }
 
@@ -1557,7 +1559,7 @@ function pausePomodoro() {
     reportFocusState(true);
 
     const text = document.getElementById('focus-time-text');
-    if (text) text.innerText = '已暂停';
+    if (text) text.innerText = T('已暂停');
     const circle = document.getElementById('focus-progress-circle');
     if (circle) circle.style.strokeDashoffset = TOTAL_DASH * (focusState.remainMs / focusState.totalMs);
 
@@ -1585,7 +1587,7 @@ function resumePomodoro() {
 
 function updatePauseBtn() {
     const b = document.getElementById('pause-btn');
-    if (b) b.textContent = focusState.paused ? '继续' : '暂停';
+    if (b) b.textContent = focusState.paused ? T('继续') : T('暂停');
 }
 
 /** 专注进行中才显示「暂停 / 结束」这一组按钮 */
@@ -1601,7 +1603,7 @@ function setFocusActions(show) {
 
 function setStatus(text, color) {
     const el = document.getElementById('status-ai');
-    if (el) { el.textContent = '状态：' + text; el.style.color = color || ''; }
+    if (el) { el.textContent = T('状态：{s}', { s: T(text) }); el.style.color = color || ''; }
 }
 
 // 屏幕边缘泛红（第 102 项）
@@ -1673,7 +1675,7 @@ function applySimilarEstimate(newId, oldId) {
     Store.save();
     renderTaskTree();
     const box = document.getElementById('ai-result-box');
-    if (box) box.textContent = `已沿用「${from.title}」的预估：${from.estMin} 分钟。`;
+    if (box) box.textContent = T('已沿用「{title}」的预估：{n} 分钟。', { title: from.title, n: from.estMin });
 }
 
 /**
@@ -1900,10 +1902,10 @@ function renderTodayPlan() {
 function toggleTodayPlan(taskId) {
     const r = Store.togglePlan(taskId);
     if (r && r.reason === 'full') {
-        showModal('今天已经三件了', `
-            <p>先把其中一件做完，或者移除一件，再加新的。</p>
+        showModal(T('今天已经三件了'), `
+            <p>${T('先把其中一件做完，或者移除一件，再加新的。')}</p>
             <p style="font-size:13px;color:#666;margin-top:10px;">
-                三件是上限。再多就不叫「今天要做的事」，只是把一个更长的任务列表起个新名字。
+                ${T('三件是上限。再多就不叫「今天要做的事」，只是把一个更长的任务列表起个新名字。')}
             </p>
         `);
         return;
@@ -1963,11 +1965,11 @@ function setParent(id) {
     selectedTaskId = id;
     const t = Store.data.tasks.find((x) => x.id === id);
     const input = document.getElementById('task-input');
-    if (input) { input.value = ''; input.placeholder = '输入子任务，回车加入「' + t.title + '」'; input.focus(); }
+    if (input) { input.value = ''; input.placeholder = T('输入子任务，回车加入「{name}」', { name: t.title }); input.focus(); }
 }
 
 function deleteTask(id) {
-    if (!confirm('删除这个任务及其所有子任务？')) return;
+    if (!confirm(T('删除这个任务及其所有子任务？'))) return;
     Store.removeTask(id);
     if (selectedTaskId === id) selectedTaskId = null;
     renderTaskTree();
@@ -2081,11 +2083,11 @@ async function aiEstimate() {
     const input = document.getElementById('task-input');
     const val = input ? input.value.trim() : '';
     if (!val) { needTaskInput(); return; }
-    showModal('预估时长', '正在估算…');
+    showModal(T('预估时长'), T('正在估算…'));
     try {
-        showModal('预估时长', formatAIReply(await aiEstimateTask(val)));
+        showModal(T('预估时长'), formatAIReply(await aiEstimateTask(val)));
     } catch (e) {
-        showModal('预估时长', formatAIError(e));
+        showModal(T('预估时长'), formatAIError(e));
     }
 }
 
@@ -2193,18 +2195,18 @@ function emotionScore(text) {
 function analyzeEmotion() {
     const input = document.getElementById('chat-input');
     const text = input ? input.value.trim() : '';
-    if (!text) { showModal('情绪自查', '先在下面输入框写一句此刻的感受。'); return; }
+    if (!text) { showModal(T('情绪自查'), T('先在下面输入框写一句此刻的感受。')); return; }
     const score = emotionScore(text);
     const tips = score >= 75
-        ? '文字里出现了较多高强度词。建议：立刻离开屏幕 5 分钟，做 4-7-8 呼吸。如果持续两周情绪低落，找学校心理中心聊聊，这比自己扛有效。'
+        ? T('文字里出现了较多高强度词。建议：立刻离开屏幕 5 分钟，做 4-7-8 呼吸。如果持续两周情绪低落，找学校心理中心聊聊，这比自己扛有效。')
         : score >= 50
-            ? '有些压力信号。建议：把当前任务拆到小得不可能失败的程度，先做 5 分钟。'
+            ? T('有些压力信号。建议：把当前任务拆到小得不可能失败的程度，先做 5 分钟。')
             : score >= 25
-                ? '轻度紧张，正常范围。建议：先做一次 60 秒呼吸再开始。'
-                : '没检测到明显压力词。可以开始了。';
-    showModal('情绪自查', `
-        <p>文字压力指数：<b style="color:#c84b31;">${score}</b> / 100</p>
-        <p style="font-size:12px;color:#999;margin:8px 0;">（基于关键词计数，不涉及摄像头或语音，不是医学诊断）</p>
+                ? T('轻度紧张，正常范围。建议：先做一次 60 秒呼吸再开始。')
+                : T('没检测到明显压力词。可以开始了。');
+    showModal(T('情绪自查'), `
+        <p>${T('文字压力指数：{n} / 100', { n: `<b style="color:#c84b31;">${score}</b>` })}</p>
+        <p style="font-size:12px;color:#999;margin:8px 0;">${T('（基于关键词计数，不涉及摄像头或语音，不是医学诊断）')}</p>
         <p style="margin-top:12px;">${tips}</p>
     `);
 }
@@ -2233,9 +2235,9 @@ function stopBreathing() {
         c.style.transition = 'transform .4s ease, background-color .4s ease';
         c.style.transform = 'scale(1)';
         c.style.backgroundColor = '#91cc75';
-        c.innerText = '吸气';
+        c.innerText = T('吸气');
     }
-    if (t) t.innerText = '跟随圆圈，慢慢放松...';
+    if (t) t.innerText = T('跟随圆圈，慢慢放松...');
 }
 
 function startBreathing() {
@@ -2251,8 +2253,8 @@ function startBreathing() {
 
     const run = () => {
         if (breathRound >= 4) {
-            t.innerText = '完成。现在回到你的目标上。';
-            c.innerText = '完成';
+            t.innerText = T('完成。现在回到你的目标上。');
+            c.innerText = T('完成');
             breathTimer = null;
             return;
         }
@@ -2262,13 +2264,13 @@ function startBreathing() {
             c.style.transition = 'transform 4s ease-in-out, background-color .4s ease';
             c.style.transform = 'scale(1.8)';
             c.style.backgroundColor = '#5470c6';
-            c.innerText = '吸气';
-            t.innerText = '慢慢吸气 4 秒...';
+            c.innerText = T('吸气');
+            t.innerText = T('慢慢吸气 4 秒...');
             step = 1;
             delay = 4000;
         } else if (step === 1) {
-            c.innerText = '憋气';
-            t.innerText = '屏住呼吸 4 秒...';
+            c.innerText = T('憋气');
+            t.innerText = T('屏住呼吸 4 秒...');
             step = 2;
             delay = 4000;
         } else {
@@ -2276,8 +2278,8 @@ function startBreathing() {
             c.style.transition = 'transform 6s ease-in-out, background-color .4s ease';
             c.style.transform = 'scale(1)';
             c.style.backgroundColor = '#91cc75';
-            c.innerText = '呼气';
-            t.innerText = '缓缓呼气 6 秒...';
+            c.innerText = T('呼气');
+            t.innerText = T('缓缓呼气 6 秒...');
             step = 0;
             breathRound++;
             delay = 6000;
@@ -2541,7 +2543,7 @@ function ttShiftWeek(dir) {
         const tip = document.getElementById('tt-week-hint');
         if (tip) {
             tip.style.color = 'var(--accent)';
-            tip.textContent = '要翻周，得先在下面填「学期第一周的周一」。没填就只能看全部课程。';
+            tip.textContent = T('要翻周，得先在下面填「学期第一周的周一」。没填就只能看全部课程。');
         }
         return;
     }
@@ -2749,7 +2751,7 @@ function renderTimetable() {
             html += `<div class="tt-course" title="${escapeHTML(titleOf(c0))}" style="${pos}">
             <b>${escapeHTML(c0.name)}</b>
             ${c0.place ? `<small>${escapeHTML(c0.place)}</small>` : ''}
-            ${c0.weeks ? `<em>${escapeHTML(c0.weeks)}周</em>` : ''}
+            ${c0.weeks ? `<em>${T('{w} 周', { w: escapeHTML(c0.weeks) })}</em>` : ''}
         </div>`;
             return;
         }
@@ -2759,7 +2761,7 @@ function renderTimetable() {
         const items = list.slice().sort((a, b) => firstWeek(a) - firstWeek(b));
         html += `<div class="tt-stack" style="${pos}">` + items.map((c) => `
             <div class="tt-stack-item" title="${escapeHTML(titleOf(c))}">
-                <b>${escapeHTML(c.name)}</b>${c.weeks ? `<em>${escapeHTML(c.weeks)}周</em>` : ''}
+                <b>${escapeHTML(c.name)}</b>${c.weeks ? `<em>${T('{w} 周', { w: escapeHTML(c.weeks) })}</em>` : ''}
             </div>`).join('') + `
         </div>`;
     });
@@ -2773,6 +2775,10 @@ function renderTimetable() {
     const todayKey = Store.todayKey();
     const allEv = Store.events().filter((e) => e && /^\d{4}-\d{2}-\d{2}$/.test(String(e.date)));
     const agendaRow = rows + 2;
+
+    // 第 1 列给这一行一个标签。没有标签时，底下那行小字看起来像课表格子
+    // 溢出来的内容；有了标签（事项），才知道那是"每天要交什么"，不是课。
+    html += `<div class="tt-agenda-label" style="grid-row:${agendaRow};grid-column:1;">${T('事项')}</div>`;
 
     for (let i = 0; i < 7; i++) {
         const day = new Date(monday);
@@ -2840,7 +2846,7 @@ function renderTimetable() {
             return `
             <div class="log-row tt-course-row">
                 <span class="tt-when">${WEEKDAY_NAMES[Number(c.weekday) - 1] || '?'} 第${c.from}-${c.to}节</span>
-                <span class="tt-what">${escapeHTML(c.name)}${c.place ? ' · ' + escapeHTML(c.place) : ''}${c.weeks ? ' · ' + escapeHTML(c.weeks) + '周' : ''}${on ? '' : ' <em class="tt-off">' + T('这周不上') + '</em>'}</span>
+                <span class="tt-what">${escapeHTML(c.name)}${c.place ? ' · ' + escapeHTML(c.place) : ''}${c.weeks ? ' · ' + T('{w} 周', { w: escapeHTML(c.weeks) }) : ''}${on ? '' : ' <em class="tt-off">' + T('这周不上') + '</em>'}</span>
                 <span class="tt-ops">
                     <button type="button" class="mini-btn tt-fix" onclick="editCourseTime('${c.id}')">${T('改节次')}</button>
                     <button type="button" class="mini-btn" onclick="deleteCourse('${c.id}')">${T('删除')}</button>
@@ -2870,7 +2876,7 @@ function onICSFileChange(input) {
     }).catch((e) => {
         if (tip) {
             tip.style.color = 'var(--accent)';
-            tip.textContent = `文件读不出来：${e.message || e}`;
+            tip.textContent = T('文件读不出来：{msg}', { msg: e.message || e });
         }
     }).finally(() => {
         // 清空 value：不然同一个文件选第二次不会触发 change
@@ -2898,15 +2904,15 @@ function importICSText(text, fileName) {
     }
 
     const exist = Store.ttCourses().length;
-    if (exist > 0 && !confirm(`当前已有 ${exist} 门课，导入会整张覆盖。继续？`)) return;
+    if (exist > 0 && !confirm(T('当前已有 {n} 门课，导入会整张覆盖。继续？', { n: exist }))) return;
 
     const n = Store.replaceCourses(r.courses);
     renderTimetable();
 
-    const bits = [`已从 ${fileName || '文件'} 导入 ${n} 门课`];
-    if (r.warnings.length) bits.push(`有 ${r.warnings.length} 处需要你看一眼：${r.warnings[0]}`);
-    if (!termStart) bits.push('没填「学期第一周的周一」，单双周还分不开');
-    say(bits.join('；') + '。');
+    const bits = [T('已从 {file} 导入 {n} 门课', { file: fileName || T('文件'), n })];
+    if (r.warnings.length) bits.push(T('有 {n} 处需要你看一眼：{first}', { n: r.warnings.length, first: r.warnings[0] }));
+    if (!termStart) bits.push(T('没填「学期第一周的周一」，单双周还分不开'));
+    say(bits.join(T('；')) + T('。'));
 }
 
 // ---- 课表粘贴导入 ---------------------------------------------------------
@@ -3012,7 +3018,7 @@ function confirmTtImport() {
 
     const tip = document.getElementById('tt-import-tip');
     const exist = Store.ttCourses().length;
-    if (exist > 0 && !confirm(`当前已有 ${exist} 门课，导入会整张覆盖。继续？`)) return;
+    if (exist > 0 && !confirm(T('当前已有 {n} 门课，导入会整张覆盖。继续？', { n: exist }))) return;
 
     const n = Store.replaceCourses(ttPending);
     ttPending = null;
@@ -3020,7 +3026,7 @@ function confirmTtImport() {
     const box = document.getElementById('tt-preview');
     if (box) box.style.display = 'none';
     renderTimetable();
-    if (tip) { tip.style.color = ''; tip.textContent = `已导入 ${n} 门课。`; }
+    if (tip) { tip.style.color = ''; tip.textContent = T('已导入 {n} 门课。', { n }); }
 }
 
 function cancelTtImport() {
@@ -3028,7 +3034,7 @@ function cancelTtImport() {
     const box = document.getElementById('tt-preview');
     if (box) box.style.display = 'none';
     const tip = document.getElementById('tt-import-tip');
-    if (tip) { tip.style.color = ''; tip.textContent = '改好再点「解析看看」。'; }
+    if (tip) { tip.style.color = ''; tip.textContent = T('改好再点「解析看看」。'); }
 }
 
 // ---------------------------------------------------------------
@@ -3752,7 +3758,7 @@ function fillTimetableSample() {
         '电路实验\t[03-14周][星期五][第5-8节][实验楼B203]\t',
     ].join('\n');
     const tip = document.getElementById('tt-import-tip');
-    if (tip) { tip.textContent = '示例已填入，点「解析看看」验证一下。'; tip.style.color = ''; }
+    if (tip) { tip.textContent = T('示例已填入，点「解析看看」验证一下。'); tip.style.color = ''; }
     const box = document.getElementById('tt-preview');
     if (box) box.style.display = 'none';
     ttPending = null;
@@ -3763,7 +3769,7 @@ function addCourseFromForm() {
     const name = (g('tt-name').value || '').trim();
     if (!name) {
         g('tt-name').focus();
-        showModal('还差个课名', '<p>「手动加一门」第一格写上课名，比如「高等数学」，再点「加入课表」。</p>');
+        showModal(T('还差个课名'), '<p>' + T('「手动加一门」第一格写上课名，比如「高等数学」，再点「加入课表」。') + '</p>');
         return;
     }
 
@@ -3789,7 +3795,7 @@ function deleteCourse(id) {
 function clearTimetable() {
     const n = Store.ttCourses().length;
     if (!n) return;
-    if (!confirm(`清空全部 ${n} 门课？这个操作不可撤销。`)) return;
+    if (!confirm(T('清空全部 {n} 门课？这个操作不可撤销。', { n }))) return;
     Store.replaceCourses([]);
     renderTimetable();
 }
@@ -3968,10 +3974,10 @@ function onLangChange(el) {
 
     if (isFocusing) {
         el.value = I18N.current();
-        showModal('专注中先不切语言', `
-            <p>切换界面语言要重新加载窗口，这一场会被中断。</p>
+        showModal(T('专注中先不切语言'), `
+            <p>${T('切换界面语言要重新加载窗口，这一场会被中断。')}</p>
             <p style="font-size:13px;color:var(--ink-3);margin-top:10px;">
-                等这一场结束，或者点「提前结束」之后再切。计时和数据都不会丢。</p>`);
+                ${T('等这一场结束，或者点「提前结束」之后再切。计时和数据都不会丢。')}</p>`);
         return;
     }
 
@@ -4501,9 +4507,9 @@ async function aiExplainAborts() {
     const from = Date.now() - 14 * 86400000;
     const arr = Store.data.sessions.filter((s) => s.aborted && s.startedAt
         && new Date(s.startedAt).getTime() >= from && s.reason);
-    if (arr.length === 0) { tip.textContent = '还没有可用的中断记录。'; return; }
+    if (arr.length === 0) { tip.textContent = T('还没有可用的中断记录。'); return; }
 
-    tip.textContent = '正在想…';
+    tip.textContent = T('正在想…');
     const lines = arr.map((s) => `${s.reason}｜${s.minutes} 分钟｜${s.task}`).join('\n');
     try {
         const text = await askAI(
@@ -4548,7 +4554,7 @@ function digestSetFileState(has) {
     const drop = document.getElementById('digest-drop');
     if (drop) drop.classList.toggle('has-file', has);
     const btn = document.getElementById('digest-pick-btn');
-    if (btn) btn.textContent = has ? '换一个' : '选文件';
+    if (btn) btn.textContent = has ? T('换一个') : T('选文件');
 }
 
 function clearDigestFile() {
@@ -4658,7 +4664,7 @@ async function aiDigest(kind) {
     };
     const what = sysMap[kind] ? '' : '简洁地回答用户。';
 
-    if (box) { box.style.display = 'block'; box.textContent = '处理中…'; }
+    if (box) { box.style.display = 'block'; box.textContent = T('处理中…'); }
 
     try {
         // ---- 图片：必须视觉模型 ----
@@ -4728,7 +4734,7 @@ function renderDistractionLog() {
         // 离开电脑记的是几百秒，写成「360 秒」得让用户自己换算。
         // 超过一分钟就换成分钟，和 detail 里的说法对齐
         const sec = Number(d.seconds) || 0;
-        const dur = sec >= 60 ? `（${Math.round(sec / 60)} 分钟）` : (sec ? `（${sec} 秒）` : '');
+        const dur = sec >= 60 ? T('（{n} 分钟）', { n: Math.round(sec / 60) }) : (sec ? T('（{n} 秒）', { n: sec }) : '');
         // detail 里本来就有应用名（「切到 B站」），再补一个「· B站」就成了
         // 「切到 B站（120 秒）· B站」。只有 detail 里没提到时才补
         const appLabel = d.app && window.AppRules ? AppRules.label(d.app) : '';
@@ -4787,13 +4793,12 @@ function askDistractionWhy(id) {
         `<button type="button" onclick="pickDistractionWhy('${id}','${w}')">${w}</button>`
     ).join('');
 
-    showModal('这次为什么走了神', `
-        <p style="font-size:14px;">${escapeHTML(ev.detail || '一次分心')}${dur}</p>
-        <p style="font-size:13px;color:#666;margin:12px 0 10px;">选一个最接近的。不选也行——
-            归因是给你自己看的，不是交作业。</p>
+    showModal(T('这次为什么走了神'), `
+        <p style="font-size:14px;">${escapeHTML(ev.detail || T('一次分心'))}${dur}</p>
+        <p style="font-size:13px;color:#666;margin:12px 0 10px;">${T('选一个最接近的。不选也行——归因是给你自己看的，不是交作业。')}</p>
         <div class="btn-group">${opts}</div>
         ${ev.why ? `<p style="margin-top:12px;"><button class="mini-btn"
-            onclick="pickDistractionWhy('${id}','')">清掉这个标签</button></p>` : ''}
+            onclick="pickDistractionWhy('${id}','')">${T('清掉这个标签')}</button></p>` : ''}
     `);
 }
 
@@ -4991,11 +4996,11 @@ function claimStreakCard() {
     const before = Store.data.streak.days;
     const r = Store.useStreakCard();
     if (!r || !r.ok) {
-        showModal('现在还补不了', `<p>${streakWhyText(r && r.reason, r && r.missed)}</p>`);
+        showModal(T('现在还补不了'), `<p>${streakWhyText(r && r.reason, r && r.missed)}</p>`);
         return;
     }
     renderAll();
-    showModal('补上了', `<p>连续打卡接回 <b>${r.days}</b> 天（原来 ${before} 天），还剩 <b>${r.cards}</b> 张补签卡。</p>`);
+    showModal(T('补上了'), `<p>${T('连续打卡接回 {d} 天（原来 {before} 天），还剩 {cards} 张补签卡。', { d: `<b>${r.days}</b>`, before, cards: `<b>${r.cards}</b>` })}</p>`);
 }
 
 // 艾宾浩斯复习（第 24 项）
@@ -5310,10 +5315,10 @@ async function pickWallpaper() {
 
     if (!r || !r.ok) {
         if (r && r.reason === 'cancel') return;
-        showModal('这张图用不了',
-            '<p>读不出图片内容。换个 jpg / png 再试一次。</p>'
+        showModal(T('这张图用不了'),
+            '<p>' + T('读不出图片内容。换个 jpg / png 再试一次。') + '</p>'
             + '<p style="font-size:13px;color:var(--ink-3);margin-top:8px;">'
-            + '过大或者损坏的文件系统可能直接拒绝解码。</p>');
+            + T('过大或者损坏的文件系统可能直接拒绝解码。') + '</p>');
         return;
     }
 
@@ -5326,7 +5331,7 @@ async function clearWallpaper() {
         try { await window.host.clearWallpaper(); } catch (e) { /* 删不掉也照样清界面 */ }
     }
     applyWallpaper(null, Store.settings.photoDim);
-    wallpaperTip('已去掉，回到纯色纸面');
+    wallpaperTip(T('已去掉，回到纯色纸面'));
 }
 
 function onPhotoDimChange() {
@@ -5348,9 +5353,9 @@ function previewPhase() {
 
     // 锁了日间/夜间就不给翻时段，否则翻完视觉不变，会让人以为功能坏了
     if (dayNightMode() !== 'auto') {
-        showModal('已在固定模式', '<p>当前日夜外观是固定的，翻时段不会有效果。</p>'
+        showModal(T('已在固定模式'), '<p>' + T('当前日夜外观是固定的，翻时段不会有效果。') + '</p>'
             + '<p style="font-size:13px;color:#666;margin-top:8px;">'
-            + '想预览别的时段，先把「日夜外观」切回「跟随当前时段」。</p>');
+            + T('想预览别的时段，先把「日夜外观」切回「跟随当前时段」。') + '</p>');
         return;
     }
 
@@ -5828,17 +5833,17 @@ function syncSoundControls() {
         const can = window.Sound ? Sound.canPlay : false;
         const on = window.Sound ? Sound.playing : false;
         tgl.disabled = !can;
-        tgl.textContent = on ? '暂停' : '播放';
+        tgl.textContent = on ? T('暂停') : T('播放');
         tgl.classList.toggle('is-playing', on);
-        tgl.title = on ? '暂停当前音律' : '播放当前音律';
+        tgl.title = on ? T('暂停当前音律') : T('播放当前音律');
     }
 
     const count = window.Sound ? Sound.count : 0;
     const name = document.getElementById('file-name');
     if (name) {
         name.innerText = count > 0
-            ? `已载入 ${count} 首 · 点这里换一批`
-            : '点击选择音频（可多选）';
+            ? T('已载入 {n} 首 · 点这里换一批', { n: count })
+            : T('点击选择音频（可多选）');
     }
 
     const panel = document.getElementById('track-panel');
@@ -5868,11 +5873,13 @@ function renderTrackList() {
         const modeName = {
             single: '单曲循环', list: '列表循环', once: '顺序播完停', shuffle: '随机',
         }[Store.settings.soundPlayMode || 'list'] || '列表循环';
-        dot.innerText = items.length ? `共 ${items.length} 首 · ${modeName}` : '播放列表';
+        dot.innerText = items.length
+            ? T('共 {n} 首 · {mode}', { n: items.length, mode: T(modeName) })
+            : T('播放列表');
     }
 
     if (!items.length) {
-        box.innerHTML = '<p class="track-empty">还没有导入音频</p>';
+        box.innerHTML = '<p class="track-empty">' + T('还没有导入音频') + '</p>';
         return;
     }
 
@@ -5931,8 +5938,8 @@ function syncSiteAiUI() {
         // 这一项跟智谱没有绑定关系，DeepSeek、Kimi、通义、本地 Ollama 都行，
         // 写死「由智谱 GLM 判断」会让换了模型的人以为配错了
         hint.innerText = st.hasKey
-            ? `用你自己填的 Key 判断（当前：${st.provider}）：网页发域名和标题，软件发产品名和厂商。同一个只问一次（已缓存 ${st.cached} 个站）。`
-            : '还没配置可用的大模型 Key，这个功能不会发出任何请求。点右下角的 ✦ 填一个，再回来开。';
+            ? T('用你自己填的 Key 判断（当前：{provider}）：网页发域名和标题，软件发产品名和厂商。同一个只问一次（已缓存 {n} 个站）。', { provider: st.provider, n: st.cached })
+            : T('还没配置可用的大模型 Key，这个功能不会发出任何请求。点右下角的 ✦ 填一个，再回来开。');
     }).catch(() => { });
 }
 
@@ -5959,8 +5966,8 @@ async function onSiteAiChange(el) {
         } catch (e) { has = true; }   // 查不到就不拦，别把功能锁死
 
         if (!has) {
-            showModal('还没有可用的大模型 Key',
-                '<p>AI 判站要用你自己配置的模型。先点右下角的 ✦ 填一个 Key（没配时它是红的），再回来打开这个开关。</p>');
+            showModal(T('还没有可用的大模型 Key'),
+                '<p>' + T('AI 判站要用你自己配置的模型。先点右下角的 ✦ 填一个 Key（没配时它是红的），再回来打开这个开关。') + '</p>');
             if (el) el.checked = false;
             Store.settings.aiSiteClassify = false;
             Store.save();
@@ -5993,13 +6000,13 @@ function onSoundPlayModeChange(sel) {
 }
 
 function prevTrack() {
-    if (!window.Sound || !Sound.count) { speak('还没有导入音频。'); return; }
+    if (!window.Sound || !Sound.count) { speak(T('还没有导入音频。')); return; }
     Sound.prev();
     syncSoundControls();
 }
 
 function nextTrack() {
-    if (!window.Sound || !Sound.count) { speak('还没有导入音频。'); return; }
+    if (!window.Sound || !Sound.count) { speak(T('还没有导入音频。')); return; }
     Sound.next();
     syncSoundControls();
 }
@@ -6016,16 +6023,16 @@ function onAudioFileChange(input) {
     const r = Sound.attachFiles(files);
 
     if (!r.added) {
-        showModal('这些文件放不了', `<p>选中的 ${r.rejected} 个文件不是音频，或者格式不被支持。</p>
-            <p style="font-size:13px;color:#666;margin-top:10px;">支持 mp3 / wav / ogg / m4a / aac / flac / opus。</p>`);
+        showModal(T('这些文件放不了'), `<p>${T('选中的 {n} 个文件不是音频，或者格式不被支持。', { n: r.rejected })}</p>
+            <p style="font-size:13px;color:#666;margin-top:10px;">${T('支持 mp3 / wav / ogg / m4a / aac / flac / opus。')}</p>`);
         input.value = '';
         return;
     }
 
     const totalMB = Array.from(files).reduce((a, f) => a + (f.size || 0), 0) / 1024 / 1024;
     if (totalMB > 200) {
-        showModal('文件偏大', `<p>这批一共 <b>${totalMB.toFixed(0)}MB</b>。</p>
-            <p style="font-size:13px;color:#666;margin-top:10px;">能放，但会占内存。建议控制在 200MB 以内，或者换成 128kbps 的 mp3。</p>`);
+        showModal(T('文件偏大'), `<p>${T('这批一共 {mb}MB。', { mb: `<b>${totalMB.toFixed(0)}</b>` })}</p>
+            <p style="font-size:13px;color:#666;margin-top:10px;">${T('能放，但会占内存。建议控制在 200MB 以内，或者换成 128kbps 的 mp3。')}</p>`);
     }
 
     syncSoundControls();
@@ -6074,7 +6081,7 @@ function fileStamp() {
 
 function exportCSV() {
     if (Store.data.sessions.length === 0) {
-        showModal('还没有可导出的记录', '<p>完成一次专注之后再来，CSV 里一行就是一场。</p>');
+        showModal(T('还没有可导出的记录'), '<p>' + T('完成一次专注之后再来，CSV 里一行就是一场。') + '</p>');
         return;
     }
     const a = document.createElement('a');
@@ -6105,7 +6112,7 @@ function pickImportJSON() {
     // 专注中导数据会把正在计时的那条会话搅乱（导入的合并逻辑按 id 去重，
     // 但 recoverZombies 会把它当僵尸收掉）。一句话挡掉，别让用户莫名其妙丢一次专注
     if (isFocusing) {
-        showModal('专注中不导入', '<p>导入会动到正在计时的那一场。等这次结束或中断之后再试。</p>');
+        showModal(T('专注中不导入'), '<p>' + T('导入会动到正在计时的那一场。等这次结束或中断之后再试。') + '</p>');
         return;
     }
     const input = document.getElementById('import-json-file');
@@ -6121,22 +6128,21 @@ function onImportFileChange(input) {
         try {
             const r = Store.importJSON(String(reader.result), { merge: true });
             renderAll();
-            showModal('导入完成', `
-                <p>新增 <b>${r.added}</b> 条专注记录，现在共 <b>${r.total}</b> 条。</p>
+            showModal(T('导入完成'), `
+                <p>${T('新增 {added} 条专注记录，现在共 {total} 条。', { added: `<b>${r.added}</b>`, total: `<b>${r.total}</b>` })}</p>
                 <p style="font-size:12px;color:#999;margin-top:8px;">
-                    按 id 去重，同一条记录不会被算两次。设置和主题保持本机的，
-                    不会被对方文件覆盖。
+                    ${T('按 id 去重，同一条记录不会被算两次。设置和主题保持本机的，不会被对方文件覆盖。')}
                 </p>`);
         } catch (e) {
-            showModal('导入失败', `<p>${escapeHTML(e.message)}</p>
+            showModal(T('导入失败'), `<p>${escapeHTML(e.message)}</p>
                 <p style="font-size:12px;color:#999;margin-top:8px;">
-                    只能导入本应用「导出 JSON」生成的备份文件。
+                    ${T('只能导入本应用「导出 JSON」生成的备份文件。')}
                 </p>`);
         }
         input.value = '';
     };
     reader.onerror = () => {
-        showModal('导入失败', '<p>文件读不出来，可能正被别的程序占用。</p>');
+        showModal(T('导入失败'), '<p>' + T('文件读不出来，可能正被别的程序占用。') + '</p>');
         input.value = '';
     };
     reader.readAsText(file, 'utf-8');
@@ -6327,7 +6333,7 @@ function previewImageBlob(blob, { title, sub, filename }) {
     const img = document.getElementById('poster-preview');
     if (img) img.src = posterBlobUrl;
     const t = document.getElementById('poster-title');
-    if (t) t.textContent = title || '修习海报';
+    if (t) t.textContent = title || T('修习海报');
     const s = document.getElementById('poster-sub');
     if (s) s.textContent = sub || '';
     const tip = document.getElementById('poster-save-tip');
@@ -6342,7 +6348,7 @@ function generatePoster() {
         .filter((s) => !s.aborted && s.minutes > 0)
         .sort((a, b) => new Date(b.startedAt || 0) - new Date(a.startedAt || 0))[0];
     if (!last) {
-        showModal('还没有可以分享的一场', '<p>完成一次专注之后，海报里会有这次的任务、时长和分心次数。</p>');
+        showModal(T('还没有可以分享的一场'), '<p>' + T('完成一次专注之后，海报里会有这次的任务、时长和分心次数。') + '</p>');
         return;
     }
 
@@ -6350,18 +6356,18 @@ function generatePoster() {
     try {
         canvas = drawPosterCanvas(last);
     } catch (e) {
-        showModal('海报没画出来', `<p>${escapeHTML(String(e && e.message || e))}</p>`);
+        showModal(T('海报没画出来'), `<p>${escapeHTML(String(e && e.message || e))}</p>`);
         return;
     }
 
     canvas.toBlob((blob) => {
         if (!blob) {
-            showModal('图片生成失败', '<p>再点一次试试；还不行就重启应用。</p>');
+            showModal(T('图片生成失败'), '<p>' + T('再点一次试试；还不行就重启应用。') + '</p>');
             return;
         }
         previewImageBlob(blob, {
-            title: '修习海报',
-            sub: '750 × 1334，已按朋友圈竖版比例绘制',
+            title: T('修习海报'),
+            sub: T('750 × 1334，已按朋友圈竖版比例绘制'),
             filename: `珞珈专注_${Store.todayKey()}.png`,
         });
     }, 'image/png');
@@ -6377,7 +6383,7 @@ function savePoster() {
     // Electron 的下载不打对话框，直接落到系统下载文件夹。
     // 不写这一句，用户点完会以为没反应
     const tip = document.getElementById('poster-save-tip');
-    if (tip) tip.textContent = '已保存到系统「下载」文件夹。';
+    if (tip) tip.textContent = T('已保存到系统「下载」文件夹。');
 }
 
 function closePoster() {
@@ -6502,7 +6508,7 @@ function drawAnnualCanvas(st) {
 function saveAnnualImage() {
     const st = annualStats();
     if (!st) {
-        showModal('还没有可以写的数据', '<p>白皮书里每一项都来自真实记录。做完一次专注，这里就有东西可存了。</p>');
+        showModal(T('还没有可以写的数据'), '<p>' + T('白皮书里每一项都来自真实记录。做完一次专注，这里就有东西可存了。') + '</p>');
         return;
     }
 
@@ -6510,18 +6516,18 @@ function saveAnnualImage() {
     try {
         canvas = drawAnnualCanvas(st);
     } catch (e) {
-        showModal('图片没画出来', `<p>${escapeHTML(String(e && e.message || e))}</p>`);
+        showModal(T('图片没画出来'), `<p>${escapeHTML(String(e && e.message || e))}</p>`);
         return;
     }
 
     canvas.toBlob((blob) => {
         if (!blob) {
-            showModal('图片生成失败', '<p>再点一次试试；还不行就重启应用。</p>');
+            showModal(T('图片生成失败'), '<p>' + T('再点一次试试；还不行就重启应用。') + '</p>');
             return;
         }
         previewImageBlob(blob, {
-            title: '修习白皮书',
-            sub: '750 × 1334，数字与上面十一格完全一致',
+            title: T('修习白皮书'),
+            sub: T('750 × 1334，数字与上面十一格完全一致'),
             filename: `珞珈专注_白皮书_${Store.todayKey()}.png`,
         });
     }, 'image/png');
@@ -6547,14 +6553,14 @@ function clearHistory() {
     // 专注中清空会把正在计时的那条会话一起删掉：endSession 找不到 id，
     // 这一场就白做了，而界面上还在继续计时。和导入一样，先挡住
     if (isFocusing) {
-        showModal('专注中不清空', '<p>清空会把正在计时的那一场一起删掉。等这次结束或中断之后再试。</p>');
+        showModal(T('专注中不清空'), '<p>' + T('清空会把正在计时的那一场一起删掉。等这次结束或中断之后再试。') + '</p>');
         return;
     }
-    if (!confirm('确定清空所有专注记录？任务和设置会保留，此操作不可撤销。')) return;
+    if (!confirm(T('确定清空所有专注记录？任务和设置会保留，此操作不可撤销。'))) return;
     Store.clearRecords();
     renderAll();
-    showModal('已清空', `<p>专注记录、分心记录、复习队列已清空。</p>
-        <p style="font-size:13px;color:#666;margin-top:8px;">任务树、设置和导入的提示词都还在。</p>`);
+    showModal(T('已清空'), `<p>${T('专注记录、分心记录、复习队列已清空。')}</p>
+        <p style="font-size:13px;color:#666;margin-top:8px;">${T('任务树、设置和导入的提示词都还在。')}</p>`);
 }
 
 // 熬夜提醒。原来只挂在 DOMContentLoaded 上：22:00 打开应用、跨过 23:00 不会弹，
@@ -6589,7 +6595,7 @@ function checkStayUpLate() {
 // 手动记一次分心（第 65 项的入口）
 function logDistractionManually() {
     if (!isFocusing) {
-        showModal('现在没在专注', '<p>手动记的分心要挂在某一场上，所以只在计时期间有用。现在没有正在进行的专注。</p>');
+        showModal(T('现在没在专注'), '<p>' + T('手动记的分心要挂在某一场上，所以只在计时期间有用。现在没有正在进行的专注。') + '</p>');
         return;
     }
     Monitor.manual('手动记录分心');
@@ -6633,7 +6639,7 @@ function noteSettingsSaved(msg, bad) {
     const t = new Date();
     const hh = String(t.getHours()).padStart(2, '0');
     const mm = String(t.getMinutes()).padStart(2, '0');
-    txt.textContent = '已保存 · ' + hh + ':' + mm;
+    txt.textContent = T('已保存 · {h}:{m}', { h: hh, m: mm });
 
     clearTimeout(settingsNoteTimer);
     settingsNoteTimer = setTimeout(() => {

@@ -327,7 +327,11 @@ app.whenReady().then(async () => {
     const src = fs.readFileSync(path.join(ROOT, 'js', 'main.js'), 'utf8');
     ok('AI 判站文案不再写死「由智谱判断」', src.indexOf('由 ${st.provider} 判断') < 0);
     ok('文案改成「用你自己填的 Key 判断」', src.indexOf('用你自己填的 Key 判断') >= 0);
-    ok('文案仍会告诉用户当前用的是哪个模型', src.indexOf('（当前：${st.provider}）') >= 0);
+    // 这句现在走 T() 插值：译文里是 {provider} 占位符，中文原文里是 ${st.provider}。
+    // 只要还有把这个字段塞进提示语的写法就算过，不再依赖某一种拼接形态
+    ok('文案仍会告诉用户当前用的是哪个模型',
+        /当前：\{provider\}/.test(src) || /当前：\$\{st\.provider\}/.test(src),
+        src.indexOf('{provider}') > 0 ? 'ok' : 'missing');
 
     // ------------------------------------------------------------------
     // 6. 久坐提醒的判定（第 22 轮：合盖后不再误报，收进托盘也能提醒到）

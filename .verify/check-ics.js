@@ -191,7 +191,9 @@ ok('index.html 引入了 js/ics.js', /<script src="js\/ics\.js"><\/script>/.test
 ok('有选择文件的入口', /id="tt-ics"/.test(htmlSrc) && /onclick="pickICSFile\(\)"/.test(htmlSrc));
 ok('导入走 replaceCourses（覆盖式，和粘贴导入一致）',
     /IcsParse\.parseICS[\s\S]{0,600}Store\.replaceCourses/.test(mainSrc));
-ok('已有课程时会先确认再覆盖', /当前已有 \$\{exist\} 门课，导入会整张覆盖/.test(mainSrc));
+// 这句提示现在走 T()，模板里是 {n} 占位符而不是 ${exist} 拼接。
+// 断言认的是「有没有这段确认语」，不是它用哪种写法拼出来
+ok('已有课程时会先确认再覆盖', /当前已有 \{n\} 门课，导入会整张覆盖/.test(mainSrc));
 ok('没填学期起点会明确提示', /没填「学期第一周的周一」，单双周还分不开/.test(mainSrc));
 ok('节次上限已改成 13', /id="tt-from" min="1" max="13"/.test(htmlSrc) && /id="tt-to" min="1" max="13"/.test(htmlSrc));
 

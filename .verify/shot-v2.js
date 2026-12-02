@@ -87,6 +87,24 @@ app.whenReady().then(async () => {
     await shot('150-tt-agenda.png');
 
     // 中文：入定确认（八档胶囊）
+    // 中断弹窗：先真开一场，再立刻中断，弹窗里那段文案只在中断时出现
+    await js(`(function(){
+        switchTab('tab-module1', document.querySelectorAll('.nav-btn')[0]);
+        startPomodoro();
+        var c = document.getElementById('commit-check-tmp');
+        if (c) c.checked = true;
+        // 底部那个 btn-red 就是「确认入定」，直接点它，走真实路径
+        var btns = document.querySelectorAll('#global-modal .btn-red');
+        var btn = btns[btns.length - 1];
+        if (btn) btn.click();
+        return 1;
+    })()`);
+    await wait(1500);
+    await js(`(function(){ try { finishPomodoro(true); } catch(e) { return 'E:' + e.message; } return 1; })()`);
+    await wait(500);
+    await shot('156-abort-modal.png');
+    await js(`(function(){ closeModal(); return 1; })()`);
+
     await js(`(function(){ switchTab('tab-module1', document.querySelectorAll('.nav-btn')[0]); startPomodoro(); return 1; })()`);
     await wait(500);
     await shot('151-dur-chips.png');
@@ -123,7 +141,30 @@ app.whenReady().then(async () => {
 
     await js(`(function(){ switchTab('tab-timetable', document.querySelectorAll('.nav-btn')[4]); return 1; })()`);
     await wait(700);
+    // 滚到底：底部事项行在 13 节课下面，不滚就看不见
+    await js(`(function(){
+        var el = document.querySelector('.tt-agenda');
+        if (el) el.scrollIntoView({ block: 'end' });
+        else document.scrollingElement.scrollTop = 999999;
+        return el ? 'agenda' : 'none';
+    })()`);
+    await wait(500);
     await shot('155-en-timetable.png');
+
+    // 英文中断弹窗：中文版能看排版，英文版才能看出有没有漏翻和溢出
+    await js(`(function(){
+        switchTab('tab-module1', document.querySelectorAll('.nav-btn')[0]);
+        startPomodoro();
+        var c = document.getElementById('commit-check-tmp');
+        if (c) c.checked = true;
+        var btns = document.querySelectorAll('#global-modal .btn-red');
+        if (btns.length) btns[btns.length - 1].click();
+        return 1;
+    })()`);
+    await wait(1500);
+    await js(`(function(){ try { finishPomodoro(true); } catch(e) { return 'E:' + e.message; } return 1; })()`);
+    await wait(500);
+    await shot('157-en-abort.png');
 
     app.exit(0);
 });

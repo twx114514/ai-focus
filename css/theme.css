@@ -1662,16 +1662,33 @@ body.is-paused .incense {
    故意不画格子底——它和上面 13 节长得一样的话，一眼分不清哪是课、哪是事，
    只留一条虚线当分隔。空着也占 22px，否则某天没事项时整列会短一截，
    七列底边参差不齐 */
+/* 每列最下方那格：那一天的日程事项。
+   2026-12-02 改：原来 11px、时间是 --ink-3，整行灰得和网格线分不开，
+   看着像课表格子没渲染完。现在字号加到 12px、正文用 --ink、
+   顶部一条 2px 实线 + 行首「事项」标签，让它明确是另一类内容。 */
 .tt-agenda {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    min-height: 22px;
-    padding: 6px 4px 2px;
-    margin-top: 2px;
-    border-top: 1px dashed var(--line);
+    gap: 3px;
+    min-height: 30px;
+    padding: 7px 6px 5px;
+    border-top: 2px solid var(--line);
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.tt-agenda-label {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding-top: 9px;
     font-size: 11px;
-    line-height: 1.5;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    /* 用强调色：左侧时间列里就这一个红字，扫一眼就知道下面那一行是另一类内容 */
+    color: var(--accent);
+    border-top: 2px solid var(--line);
+    border-right: 1px solid var(--line);
 }
 
 /* 今天那列淡淡垫一层，一眼能找到「今天」。四角只圆下边，
@@ -1686,12 +1703,16 @@ body.is-paused .incense {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    color: var(--ink-2);
+    /* 这里必须是 --ink-1：变量叫 --ink-1，没有 --ink。
+       写成 var(--ink) 会静默失效，靠继承拿父级颜色，看着像"能用"，
+       换个主题就变另一回事 */
+    color: var(--ink-1);
 }
 
 .tt-agenda-item em {
     font-style: normal;
-    color: var(--ink-3);
+    margin-right: 2px;
+    color: var(--ink-2);
     font-variant-numeric: tabular-nums;
 }
 
@@ -1703,11 +1724,12 @@ body.is-paused .incense {
 /* 过了日子还没勾掉的，标红：这一列是拿来"看一眼今天要交什么"的 */
 .tt-agenda-item.is-late {
     color: var(--accent);
+    font-weight: 500;
 }
 
 .tt-agenda-more {
-    font-size: 10px;
-    color: var(--ink-3);
+    font-size: 11px;
+    color: var(--ink-2);
 }
 
 /* 「武大 · 推荐」这种角标。不加背景块，只用一条细线包边，

@@ -178,7 +178,9 @@ app.whenReady().then(async () => {
         return { shown, title, back, stillEn };
     })()`);
     ok('专注中切语言会弹窗拦下', guard.shown === 'flex', guard.shown);
-    ok('拦截弹窗说的是这件事', /语言/.test(guard.title), guard.title);
+    // 弹窗标题本身也走翻译了，英文环境下是 "Not while a session is running"。
+    // 断言改成两种语言都认，否则这条会在切语言以后假红
+    ok('拦截弹窗说的是这件事', /语言|session|language/i.test(guard.title), guard.title);
     ok('下拉回滚到当前语言', guard.back === 'en-US', guard.back);
     ok('语言没有被真的切走', guard.stillEn === 'en-US', guard.stillEn);
 
@@ -202,6 +204,23 @@ app.whenReady().then(async () => {
     const idx = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
     ok('语言包在 i18n.js 之前加载（否则字典是空的）',
         idx.indexOf('lang/en-US.js') > 0 && idx.indexOf('lang/en-US.js') < idx.indexOf('js/i18n.js'));
+
+    // ---- 11. 源码层面：独立模块不许漏翻 ----
+    //
+    // 上一轮我在 commit 里写「AI 面板全部走 T()」，实际 js/ai-panel.js 一条都没翻，
+    // 一打开就是「已连接 智谱 GLM · glm-4-flash」。截图能漏、人眼会放过。
+    //
+    // 只查 ai-panel.js：它是独立 IIFE，界面文案全部写死在这个文件里，
+    // 没有数据驱动的部分，可以要求「零裸中文」。main.js 里大量字面量是数据源
+    // （渲染时才套 T），静态查会把它们全报出来，噪音太大，那部分交给运行时扫描。
+    const { scanFile } = require('./zh-leak.js');
+    const panelLeak = scanFile(path.join(ROOT, 'js/ai-panel.js'), ['智谱 GLM', 'console.warn']);
+    ok('AI 面板没有漏翻的界面文案', panelLeak.length === 0,
+        panelLeak.map((h) => h.line + ': ' + h.text).slice(0, 4).join(' | '));
+
+    // 语言列表用各自的语言写，英文界面里「简体中文」必须还是简体中文
+    const dictHasZhName = await js(`(function(){ return '简体中文' in (window.I18N_EN || {}); })()`);
+    ok('语言自称不参与翻译（英文里仍显示「简体中文」）', dictHasZhName === false, String(dictHasZhName));
 
     const pass = results.filter((r) => r.pass).length;
     console.log('');
