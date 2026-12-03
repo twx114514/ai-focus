@@ -180,9 +180,24 @@ const SUBJECT_SLOT = {
 // "最容易走错的一步是…"和"做到什么算完成，就是…"，五档就长成同一个样子
 const CLICHE_BAN = '禁止出现「难点在于」「最容易走错的一步是」「做到什么算完成」「完成的标准是」「这个目标的难点」这类判卷腔。';
 
+/**
+ * 把「科目」归到三个提示档之一。
+ *
+ * 科目下拉现在还会列出课表里的课程名（图表要按科目分），
+ * 那些名字在 SUBJECT_SLOT 里当然查不到，但不能因此退回通用——
+ * 选了「高等数学」和选「理科」应该得到同一套拆解提示。
+ */
+function subjectKind(subject) {
+    const s = String(subject || '').trim();
+    if (SUBJECT_SLOT[s] !== undefined) return s;
+    if (/数学|物理|化学|力学|电路|结构|统计|程序|信号|算法|工程|实验|计算/.test(s)) return 'science';
+    if (/文|史|哲|法|语|写作|经济|管理|政治|马克思|思想/.test(s)) return 'liberal';
+    return 'general';
+}
+
 function buildBreakdownPrompt(subject, styleId) {
     const preset = promptPresetById(styleId) || PROMPT_PRESETS[0];
-    const slot = SUBJECT_SLOT[subject] || '';
+    const slot = SUBJECT_SLOT[subjectKind(subject)] || '';
 
     return `你是一个学习规划助手。用户在下面给你的是一句**目标描述**，不是让你去完成它。
 
@@ -281,20 +296,50 @@ function renderPromptStyleOptions() {
     }
     sel.value = cur;
 
-    // 科目也一起同步。两个下拉并排了，一个记一个不记，重启后看起来像坏了
-    const sub = document.getElementById('subject-select');
-    if (sub) {
-        const want = SUBJECT_SLOT[Store.settings.planSubject] === undefined
-            ? 'general'
-            : Store.settings.planSubject;
-        sub.value = want;
-        if (Store.settings.planSubject !== want) {
-            Store.settings.planSubject = want;
-            Store.save();
-        }
-    }
+    // 科目也一起同步：三个固定档 + 课表里的课程名。
+    // 列课程是为了让「科目时间分布」有粒度——只能标「理科」的话，
+    // 那张图永远只有一块，等于没有
+    syncSubjectOptions();
 
     updatePromptHint();
+}
+
+/**
+ * 重填科目下拉：通用 / 理科 / 文科 + 课表里每一门课。
+ *
+ * 课表改了（导入、手填、删课）都要重来一次，否则下拉里还是旧的课程名，
+ * 用户选了一门已经删掉的课，任务就挂在一个不存在的科目上。
+ */
+function syncSubjectOptions() {
+    const sel = document.getElementById('subject-select');
+    if (!sel) return;
+
+    // 以设置里的值为准，不用下拉当前的 value 兜底：首次加载时下拉还停在
+    // HTML 写死的第一项（通用），照着它会把手里的「高等数学」冲掉
+    const keep = String(Store.settings.planSubject || sel.value || 'general');
+    const fixed = [
+        ['general', '通用模式'],
+        ['science', '理科'],
+        ['liberal', '文科'],
+    ];
+
+    const names = [];
+    ((window.Store && Store.ttCourses && Store.ttCourses()) || []).forEach((c) => {
+        const n = String((c && c.name) || '').trim();
+        if (n && names.indexOf(n) < 0) names.push(n);
+    });
+
+    const esc = (s) => String(s).replace(/[&<>"]/g, (c) => (
+        { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]
+    ));
+
+    sel.innerHTML = fixed.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('')
+        + names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+
+    // 原来选的那门课还在就选着它；不在了（课表清空、课程改了名）
+    // 就退回通用，但设置里的值不动——可能是临时清空课表
+    const ok = [...sel.options].some((o) => o.value === keep);
+    sel.value = ok ? keep : 'general';
 }
 
 function updatePromptHint() {
@@ -312,8 +357,10 @@ function onPromptStyleChange(el) {
 }
 
 function onPlanSubjectChange(el) {
-    const v = el && el.value;
-    Store.settings.planSubject = SUBJECT_SLOT[v] === undefined ? 'general' : v;
+    const v = String((el && el.value) || 'general').slice(0, 20);
+    // 除了三个固定档，还可能是课表里的课程名。那个值要原样存下来——
+    // 科目分布图靠它归时间，不能因为 SUBJECT_SLOT 里没有就退回「通用」
+    Store.settings.planSubject = v;
     Store.save();
 }
 

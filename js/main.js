@@ -114,6 +114,9 @@ function renderAll() {
     renderBestHours();
     renderWeekReport();
     renderCalendar();
+    // 科目下拉要先重填：课表可能刚导入或改过，下拉里的课程名得跟着变，
+    // 否则用户选到一门已经删掉的课，任务就挂在不存在的科目上
+    if (typeof syncSubjectOptions === 'function') syncSubjectOptions();
     renderTaskTree();
     renderTodayPlan();
     renderGrowth();
@@ -2181,6 +2184,40 @@ function renderTodayPlan() {
         }
     }
     box.innerHTML = rows.join('');
+    renderReviewHint();
+}
+
+/**
+ * 「今日三件事」下面那一行：还有几件要复习。
+ *
+ * 单独抽出来是因为两处都要刷：任务列表重画时（renderTodayPlan）、
+ * 复习队列变动时（renderReviews）。只在一处刷，点掉一条复习后
+ * 上面那行数字还停在旧值。
+ */
+function renderReviewHint() {
+    const hint = document.getElementById('plan-review-hint');
+    if (!hint) return;
+    const now = Date.now();
+    const due = Store.data.reviews.filter(
+        (r) => !r.done && (new Date(r.dueAt).getTime() || 0) <= now
+    ).length;
+    if (due) {
+        hint.style.display = '';
+        hint.innerHTML = `<span>${T('还有 {n} 件要复习', { n: `<b>${due}</b>` })}</span>`
+            + `<button type="button" class="mini-btn" onclick="scrollToReview()">${T('去看看')}</button>`;
+    } else {
+        hint.style.display = 'none';
+        hint.innerHTML = '';
+    }
+}
+
+/** 从「今日三件事」跳到复习卡。滚过去再闪一下，否则人不知道落在哪 */
+function scrollToReview() {
+    const card = document.getElementById('review-card');
+    if (!card) return;
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    card.classList.add('is-flash');
+    setTimeout(() => card.classList.remove('is-flash'), 1200);
 }
 
 function toggleTodayPlan(taskId) {
@@ -2216,9 +2253,17 @@ function toggleTask(id, checked) {
             Store.data.reviews.push({
                 id: Store.uid(),
                 taskId: id,
-                dueAt: nextReviewDates()[0],
+                // 第一次回来是明天。之后的 2 / 4 / 7 / 15 / 30 天由 markReviewed 排
+                dueAt: new Date(Date.now() + 86400000).toISOString(),
                 done: false,
             });
+            Store.save();
+            const t = Store.data.tasks.find((x) => x.id === id);
+            const name = (t && t.title) || '';
+            // 勾完什么反馈都没有，人会以为「复习」是个摆设。这一句是唯一的证据
+            toast(T('「{name}」已排入复习 · 明天回来', {
+                name: name.length > 14 ? name.slice(0, 14) + '…' : name,
+            }));
         }
     } else {
         // 取消完成 = 撤回这条排期，但已经复习过的轮次保留（那是历史）
@@ -5394,49 +5439,192 @@ function claimStreakCard() {
     showModal(T('补上了'), `<p>${T('连续打卡接回 {d} 天（原来 {before} 天），还剩 {cards} 张补签卡。', { d: `<b>${r.days}</b>`, before, cards: `<b>${r.cards}</b>` })}</p>`);
 }
 
-// 艾宾浩斯复习（第 24 项）
-function nextReviewDates() {
-    const now = Date.now();
-    return [1, 2, 4, 7, 15, 30].map((d) => new Date(now + d * 86400000).toISOString());
+// 极简轻提示：一条，两秒自己淡出。
+//
+// 只在「动作做完了，但结果不在视线里」时用。比如勾完任务，那句「已排入复习」
+// 属于另一张卡片，不在这儿说一句，用户根本不知道刚才发生了什么。
+let appToastTimer = 0;
+function toast(msg) {
+    if (!msg) return;
+    let el = document.getElementById('app-toast');
+    if (!el) {
+        el = document.createElement('div');
+        el.id = 'app-toast';
+        el.className = 'app-toast';
+        el.setAttribute('role', 'status');
+        document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.classList.add('is-on');
+    clearTimeout(appToastTimer);
+    appToastTimer = setTimeout(() => el.classList.remove('is-on'), 2400);
+}
+
+// ---------------------------------------------------------------------------
+// 复习队列（艾宾浩斯）
+//
+// 原来这一块只有一个「已复习」按钮、只列今天到期的、埋在「四·自我管理」
+// 最下面。用户的原话是「过于简陋，且不明显，容易忽略而导致复盘率低」。
+//
+// 复盘率低的根子不在按钮多少，在于「要滚到页面最底下才看得见」。
+// 所以三件事：
+//   ① 从自我管理搬到任务树下面（做完 → 排复习 → 明天回来，同一条链）
+//   ② 每条给三个出口：复习完了 / 明天 / 跳过这轮。
+//      只有「复习完了」一个出口时，今天没空复习就只能任它逾期，
+//      逾期越堆越多，人就不看了
+//   ③ 把「接下来几天还有几件」摊开，让人知道这个队列有多长
+// ---------------------------------------------------------------------------
+function reviewRoundOf(taskId) {
+    // 第几轮 = 这个任务已经复习过几次 + 1
+    return Store.data.reviews.filter((r) => r.taskId === taskId && r.done).length + 1;
+}
+
+function reviewTitle(review) {
+    const t = Store.data.tasks.find((x) => x.id === review.taskId);
+    return t ? t.title : '';
 }
 
 function renderReviews() {
     const box = document.getElementById('review-list');
     if (!box) return;
 
-    const now = Date.now();
-    const due = Store.data.reviews.filter((r) => !r.done && new Date(r.dueAt).getTime() <= now);
-    if (due.length === 0) {
-        box.innerHTML = '<p class="empty-tip">' + T('今天没有到期的复习。完成的任务会自动排入复习队列。') + '</p>';
-        return;
+    // 任务被删了，它的排期也要一起清。deleteTask 里已经清过一次，
+    // 这里是给导入进来的旧数据兜底——留着孤儿的后果是「3 件到期」
+    // 永远清不掉，点开只有两行。
+    // 任务表整个是空的时候不清理：那是「还没加载完」或者验证脚本先写了
+    // 复习再写任务，照着清会把数据误删
+    if (Store.data.tasks.length) {
+        const alive = new Set(Store.data.tasks.map((t) => t.id));
+        const kept = Store.data.reviews.filter((r) => r.taskId && alive.has(r.taskId));
+        if (kept.length !== Store.data.reviews.length) {
+            Store.data.reviews = kept;
+            Store.save();
+        }
     }
-    box.innerHTML = due.map((r) => {
-        const t = Store.data.tasks.find((x) => x.id === r.taskId);
-        return `<div class="log-row">
-            <span>${t ? escapeHTML(t.title) : '已删除任务'}</span>
-            <button type="button" onclick="markReviewed('${r.id}')">已复习</button>
-        </div>`;
-    }).join('');
+
+    const now = Date.now();
+    const open = Store.data.reviews.filter((r) => !r.done);
+    const at = (r) => new Date(r.dueAt).getTime() || 0;
+    const due = open.filter((r) => at(r) <= now).sort((a, b) => at(a) - at(b));
+    const future = open.filter((r) => at(r) > now).sort((a, b) => at(a) - at(b));
+
+    const cnt = document.getElementById('review-count');
+    if (cnt) {
+        cnt.textContent = due.length ? T('{n} 件到期', { n: due.length }) : '';
+        cnt.className = 'review-count' + (due.length ? ' is-due' : '');
+    }
+
+    if (!due.length) {
+        box.innerHTML = '<p class="empty-tip">'
+            + T('今天没有到期的复习。做完一件事勾上，明天它会自己回来。') + '</p>';
+    } else {
+        box.innerHTML = due.map((r) => {
+            const title = reviewTitle(r);
+            if (!title) {
+                // 任务被删了。直接清掉这条，别让它占着「到期 1 件」的名额
+                return '';
+            }
+            const days = Math.floor((now - at(r)) / 86400000);
+            const late = days >= 1;
+            const meta = late
+                ? T('第 {n} 次 · 逾期 {d} 天', { n: reviewRoundOf(r.taskId), d: days })
+                : T('第 {n} 次 · 今天到期', { n: reviewRoundOf(r.taskId) });
+            return `<div class="review-row${late ? ' is-late' : ''}">
+                <span class="review-name">${escapeHTML(title)}</span>
+                <span class="review-meta">${meta}</span>
+                <span class="review-ops">
+                    <button type="button" class="mini-btn is-primary" onclick="markReviewed('${r.id}')">${T('复习完了')}</button>
+                    <button type="button" class="mini-btn" title="${T('推迟到明天')}" onclick="snoozeReview('${r.id}')">${T('明天')}</button>
+                    <button type="button" class="mini-btn" title="${T('这一轮不再复习')}" onclick="dropReview('${r.id}')">×</button>
+                </span>
+            </div>`;
+        }).join('') || ('<p class="empty-tip">'
+            + T('今天没有到期的复习。做完一件事勾上，明天它会自己回来。') + '</p>');
+    }
+
+    // 接下来几天还有多少件。不展开时会一直藏在那儿——
+    // 复习这件事最怕的就是「今天清空了，明天突然冒出来五件」
+    const wrap = document.getElementById('review-future');
+    const sum = document.getElementById('review-future-sum');
+    const list = document.getElementById('review-future-list');
+    if (wrap && sum && list) {
+        if (!future.length) {
+            wrap.style.display = 'none';
+        } else {
+            wrap.style.display = '';
+            const nextOne = future[0];
+            const nd = new Date(nextOne.dueAt);
+            // toISOString 是 UTC，晚上八点后会差一天，自己按本地时间拼
+            const nKey = `${nd.getFullYear()}-${String(nd.getMonth() + 1).padStart(2, '0')}-${String(nd.getDate()).padStart(2, '0')}`;
+            sum.textContent = T('接下来还有 {n} 件，最近一件是 {when}', {
+                n: future.length,
+                when: shortDay(nKey),
+            });
+            list.innerHTML = future.slice(0, 12).map((r) => {
+                const d = new Date(r.dueAt);
+                const key = `${d.getMonth() + 1}/${d.getDate()}`;
+                return `<div class="review-future-row">
+                    <span class="review-future-day">${key}</span>
+                    <span class="review-name">${escapeHTML(reviewTitle(r) || T('已删除任务'))}</span>
+                </div>`;
+            }).join('') + (future.length > 12
+                ? `<p class="review-future-more">${T('还有 {n} 件没列出来', { n: future.length - 12 })}</p>`
+                : '');
+        }
+    }
 }
 
 function markReviewed(id) {
     const r = Store.data.reviews.find((x) => x.id === id);
     if (!r) return;
     r.done = true;
-    // 排下一次
+    r.doneAt = new Date().toISOString();
+
+    // 排下一次。间隔和初次排期对齐：1 / 2 / 4 / 7 / 15 / 30，
+    // 之后不再排（30 天已经隔得够远，再往后是「重新学」而不是「复习」）
     const idx = Store.data.reviews.filter((x) => x.taskId === r.taskId).length;
-    const gaps = [1, 2, 4, 7, 15, 30, 60];
+    const gaps = [1, 2, 4, 7, 15, 30];
     const next = gaps[Math.min(idx, gaps.length - 1)];
-    if (next <= 60) {
+    if (next && next <= 30) {
         Store.data.reviews.push({
             id: Store.uid(),
             taskId: r.taskId,
             dueAt: new Date(Date.now() + next * 86400000).toISOString(),
             done: false,
         });
+        Store.save();
+        renderReviews();
+        renderReviewHint();
+        const t = reviewTitle(r);
+        toast(T('「{name}」{n} 天后再来一次', { name: t || T('这条'), n: next }));
+        return;
     }
+
     Store.save();
     renderReviews();
+    renderReviewHint();
+    toast(T('这条复习到此结束'));
+}
+
+/** 推迟到明天。不动轮次，只是把到期时间挪一天 */
+function snoozeReview(id) {
+    const r = Store.data.reviews.find((x) => x.id === id);
+    if (!r) return;
+    r.dueAt = new Date(Date.now() + 86400000).toISOString();
+    Store.save();
+    renderReviews();
+    renderReviewHint();
+    toast(T('明天再来'));
+}
+
+/** 这一轮不复习了。删掉这条排期，已经复习过的轮次留在记录里 */
+function dropReview(id) {
+    const r = Store.data.reviews.find((x) => x.id === id);
+    if (!r) return;
+    Store.data.reviews = Store.data.reviews.filter((x) => x.id !== id);
+    Store.save();
+    renderReviews();
+    renderReviewHint();
 }
 
 // 每日一签（第 40 项）：本地随机，不调模型，省额度

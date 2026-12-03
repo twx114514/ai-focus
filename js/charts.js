@@ -91,7 +91,15 @@
     }
 
     // -----------------------------------------------------------------------
-    // 1. 学科分布（替代原来写死的"深度专注/分心/休息"三块）
+    // 1. 科目分布
+    //
+    // 这一格原来是「学科时间分布」，只有通用/理科/文科三个桶。用户的原话：
+    // 「只是搞文理科和通用的话，大部分学生也不会同时用多种」——三个桶里
+    // 通常只有一个有值，图等于在说「你是理科生」。
+    //
+    // 现在按具体课程聚合（数据在 Store.subjectBreakdown 里算），归不上的
+    // 老实写「未归类」。图下方那句 subtext 是口径：告诉人这块「未归类」
+    // 是怎么来的，以及怎么让它变小。
     // -----------------------------------------------------------------------
     function renderPie() {
         const c = use('chart-pie');
@@ -100,34 +108,49 @@
         if (!hasData()) { c.setOption(EMPTY, true); return; }
 
         const raw = Store.subjectBreakdown();
-        // 学科名同时出现在图例、tooltip 和扇区 name 上，三处必须一起变，
-        // 否则 legend 点击过滤会对不上号
-        const NAME = { general: tr('通用'), science: tr('理科'), liberal: tr('文科'), other: tr('其他') };
+        // 课程名是用户自己的数据，不翻；只有四个固定档要翻
+        const FIXED = { general: '未归类', science: '理科', liberal: '文科', other: '其他' };
+        const label = (k) => (FIXED[k] ? tr(FIXED[k]) : String(k));
         const data = raw
             .filter((d) => d.value > 0)
-            .map((d) => ({ name: NAME[d.name] || d.name, value: d.value }));
+            .map((d) => ({ name: label(d.name), value: d.value }));
 
         if (data.length === 0) { c.setOption(EMPTY, true); return; }
 
+        // 只有一块「未归类」时说明课表是空的（或任务名里没有课名）。
+        // 这时候饼图没有信息，但也不能空着——把原因写出来，人才知道该做什么
+        const allUnknown = data.length === 1 && data[0].name === label('general');
+
         c.setOption({
-            title: { text: tr('学科时间分布'), left: 'center', textStyle: { fontSize: 14, color: T.axisName() } },
+            title: {
+                text: tr('科目时间分布'),
+                subtext: allUnknown
+                    ? tr('还没匹配到具体课程。把课表填上，同名课程的任务会自动归过去')
+                    : tr('按任务名匹配课表，对不上的记「未归类」'),
+                left: 'center',
+                top: 0,
+                textStyle: { fontSize: 14, color: T.axisName() },
+                subtextStyle: { fontSize: 10, color: T.axisName(), opacity: 0.7 },
+            },
             tooltip: { trigger: 'item', formatter: tr('{b}：{c} 分钟（{d}%）') },
-            legend: { bottom: 0, textStyle: { fontSize: 11 } },
+            // 图例条目多时会换行，两行就把饼图挤扁了。字号和行距都收一点，
+            // 五门课以内能压在一行
+            legend: { bottom: 0, textStyle: { fontSize: 10.5 }, itemGap: 8, itemWidth: 10, itemHeight: 8 },
             color: palette(),
             series: [{
                 type: 'pie',
-                radius: ['42%', '68%'],
-                center: ['50%', '48%'],
+                radius: ['34%', '60%'],
+                center: ['50%', '54%'],
                 avoidLabelOverlap: true,
                 // 扇区之间留一道底色描边。相邻两块颜色接近时（色弱、
-                // 或两个学科占比相近），这条缝是唯一还能分清边界的东西
+                // 或两个科目占比相近），这条缝是唯一还能分清边界的东西
                 itemStyle: {
                     borderWidth: 2,
                     borderColor: isNight() ? '#1f222a' : '#fbf9f4',
                 },
                 // 只标百分比。名称交给下方图例，两边都写名字会重复一遍
                 label: { formatter: '{d}%', fontSize: 11, color: T.axisName() },
-                labelLine: { length: 8, length2: 8, lineStyle: { color: T.splitLine() } },
+                labelLine: { length: 6, length2: 6, lineStyle: { color: T.splitLine() } },
                 data,
             }],
         }, true);

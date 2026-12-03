@@ -231,6 +231,10 @@
                 <h3>今日三件事 <span style="font-weight:400;font-size:12px;color:#999;">（在任务行点「今」加入，最多三件）</span></h3>
                 <div id="plan-warn"></div>
                 <div id="today-plan-list" class="plan-list"></div>
+                <!-- 有到期复习时在这儿提一句，点了滚到下面那张卡。
+                     复习卡在任务树后面，打开页面第一屏未必看得到；
+                     这一行是「今天还有件事没做」的提醒 -->
+                <p id="plan-review-hint" class="plan-review-hint" style="display:none;"></p>
             </div>
 
             <div class="card">
@@ -239,6 +243,22 @@
                 <div id="task-tree" class="task-tree">
                     <p class="empty-tip">还没有任务。上面输入目标，点「加入任务树」或「一键拆解」。</p>
                 </div>
+            </div>
+
+            <!-- 复习：做完的事按间隔回来。
+                 原来在「四 · 自我管理」最底下，和等级、成就摆在一起——
+                 那是「成长」的位置，不是「今天该做什么」的位置。
+                 复盘率低不是因为人不想复习，是因为要滚到最底才看得见。
+                 现在紧跟任务树：做完 → 排复习 → 明天回来，一条动作链上的事 -->
+            <div class="card" id="review-card">
+                <h3>复习 <span id="review-count" class="review-count"></span>
+                    <span style="font-weight:400;font-size:12px;color:#999;">（做完的任务到点回来一次）</span>
+                </h3>
+                <div id="review-list" class="review-list"></div>
+                <details id="review-future" class="review-future" style="display:none;">
+                    <summary id="review-future-sum"></summary>
+                    <div id="review-future-list"></div>
+                </details>
             </div>
 
             <div class="card">
@@ -420,7 +440,7 @@
 
                 <div class="card chart-card">
                     <h3>可视化报表</h3>
-                    <div class="chart-container" id="chart-pie" style="height:220px;"></div>
+                    <div class="chart-container" id="chart-pie" style="height:234px;"></div>
                     <div class="chart-container" id="chart-radar" style="height:260px;"></div>
                     <!-- 五维怎么算的：图上五个数，光看图看不出 17 和 0 的差别在哪。
                          口径写在这里，看的时候就在旁边，不用翻文档 -->
@@ -559,16 +579,6 @@
                         <p id="quote-week-sub" class="quote-week-sub">坐下来 25 分钟，这里就有话说</p>
                     </div>
                 </div>
-            </div>
-
-            <div class="card">
-                <h3>艾宾浩斯复习队列</h3>
-                <div id="review-list" class="log-list">
-                    <p class="empty-tip">今天没有到期的复习。完成的任务会自动排入队列。</p>
-                </div>
-                <p style="font-size:12px;color:#999;margin-top:10px;">
-                    完成任务的当天起，按 1 / 2 / 4 / 7 / 15 / 30 天排期。
-                </p>
             </div>
 
         </div>

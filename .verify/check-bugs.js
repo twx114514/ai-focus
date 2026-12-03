@@ -112,7 +112,7 @@ app.whenReady().then(async () => {
         toggleTask('t1', true);
         const mine = Store.data.reviews.filter(r => r.taskId === 't1');
         renderReviews();
-        const rows = document.querySelectorAll('#review-list .log-row').length;
+        const rows = document.querySelectorAll('#review-list .review-row').length;
         return { before, total: Store.data.reviews.length, mine: mine.length, rows,
                  sameDue: new Set(mine.map(r => r.dueAt)).size };
     })()`);

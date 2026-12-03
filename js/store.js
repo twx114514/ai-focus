@@ -692,15 +692,34 @@
         return rows.slice(0, limit);
     }
 
-    // 学科分布（第 117 项）
+    // 科目分布
+    //
+    // 原来只有「通用 / 理科 / 文科」三个桶。用户的原话是：
+    // 「只是搞文理科和通用的话，大部分学生也不会同时用多种」——三个桶里
+    // 通常只有一个有值，这张图等于在说「你是理科生」，没有信息量。
+    //
+    // 现在按具体课程聚合：任务上挂了科目就用科目，只有「通用」时才去
+    // 任务标题里找课表里的课程名。「做完高数第三章」能归到「高等数学」，
+    // 归不上的老实记「未归类」——不猜。
     function subjectBreakdown() {
         const map = new Map();
+        // 规则表摊一次，别对每条会话重算
+        const rules = courseRules();
         data.sessions.forEach((s) => {
             const t = s.taskId && data.tasks.find((x) => x.id === s.taskId);
-            const key = (t && t.subject) || 'general';
+            const subj = String((t && t.subject) || 'general');
+            // 已经标了理科/文科/某门课的，尊重它；只有「通用」才去标题里找。
+            // 反过来（先按标题猜、猜不到再看 subject）会把用户明确标过的
+            // 「理科」拆成好几门课，那是在覆盖他的选择
+            const key = subj !== 'general'
+                ? subj
+                : (matchCourse(t && t.title, rules) || 'general');
             map.set(key, (map.get(key) || 0) + (s.minutes || 0));
         });
-        return [...map.entries()].map(([name, value]) => ({ name, value }));
+        return [...map.entries()]
+            .filter(([, v]) => v > 0)
+            .map(([name, value]) => ({ name, value }))
+            .sort((a, b) => b.value - a.value);
     }
 
     // 碎片时间：单次不足 10 分钟的会话合计（第 131 项）
@@ -874,6 +893,99 @@
 
     function ttCourses() {
         return (data.timetable && data.timetable.courses) || [];
+    }
+
+    // -----------------------------------------------------------------------
+    // 从任务标题里认课程
+    //
+    // 只为了让「科目分布」这张图有粒度，不参与任何判定，所以宁可少认：
+    // 认错了会在图上多出一块错的时间，比认不出来更糟。
+    // -----------------------------------------------------------------------
+
+    // 常见课的简称。任务标题里写的是「高数作业」，课表里写的是「高等数学」，
+    // 不搭这座桥就永远对不上。只收最常见的十几门，长尾靠下面的学科词兜
+    const COURSE_SHORT = {
+        '高等数学': ['高数'],
+        '线性代数': ['线代'],
+        '概率论与数理统计': ['概统', '概率'],
+        '大学物理': ['大物'],
+        '大学英语': ['大英'],
+        '马克思主义基本原理': ['马原'],
+        '毛泽东思想和中国特色社会主义理论体系概论': ['毛概'],
+        '思想道德与法治': ['思修'],
+        '中国近现代史纲要': ['近代史'],
+    };
+
+    // 学科词。课名里含哪个，那个词就能当别名用。
+    // 不用「取末两字」是因为「信号与系统」会变成「系统」，
+    // 然后「操作系统」的作业全被算到它头上
+    const SUBJECT_WORDS = [
+        '数学', '物理', '化学', '英语', '力学', '电路', '结构', '统计',
+        '程序', '信号', '经济', '管理', '哲学', '历史', '法律', '写作',
+        '设计', '实验', '体育', '政治', '地理', '生物', '会计', '营销',
+        '网络', '数据库', '软件', '硬件', '机械', '材料', '建筑', '医学',
+        '心理', '教育', '金融', '贸易', '审计', '传播', '土木', '电气',
+        '自动化', '通信',
+    ];
+
+    const COURSE_PREFIX = ['高等', '大学', '基础', '现代', '新编', '实用', '综合'];
+
+    /**
+     * 一门课可能被写成哪几种样子。
+     *
+     * 全称、去掉「高等/大学/基础」这类前缀、内置简称、课名里的学科词。
+     * @returns {string[]}
+     */
+    function courseAliases(name) {
+        const n = String(name || '').trim();
+        if (!n) return [];
+        const out = new Set([n]);
+
+        COURSE_PREFIX.forEach((p) => {
+            if (n.length > p.length + 2 && n.indexOf(p) === 0) out.add(n.slice(p.length));
+        });
+        (COURSE_SHORT[n] || []).forEach((a) => out.add(a));
+        SUBJECT_WORDS.forEach((w) => { if (n.indexOf(w) >= 0) out.add(w); });
+
+        return [...out].filter((a) => a.length >= 2);
+    }
+
+    /**
+     * 把课表摊成一张「别名 → 课名」的规则表，长的排前面。
+     *
+     * 摊一次比每个任务重算一次便宜得多：科目分布要对几百条会话跑匹配，
+     * 每次都重新生成别名，卡的是切页那一下的手感。
+     */
+    function courseRules() {
+        const rules = [];
+        ttCourses().forEach((c) => {
+            const name = String((c && c.name) || '');
+            if (!name) return;
+            courseAliases(name).forEach((a) => rules.push({ course: name, alias: a.toLowerCase() }));
+        });
+        // 长别名优先：先认「高等数学」，再认「数学」
+        rules.sort((a, b) => b.alias.length - a.alias.length);
+        return rules;
+    }
+
+    /**
+     * 标题里提到的是哪门课。没提到返回 ''。
+     *
+     * @param {string} title
+     * @param {Array} [rules] 预先摊好的规则表（批量匹配时传进来省重复计算）
+     */
+    function matchCourse(title, rules) {
+        const t = String(title || '').toLowerCase();
+        if (!t) return '';
+        const list = rules || courseRules();
+        for (let i = 0; i < list.length; i++) {
+            if (t.indexOf(list[i].alias) >= 0) return list[i].course;
+        }
+        return '';
+    }
+
+    function inferCourse(title) {
+        return matchCourse(title);
     }
 
     /** 第几教学周。没设学期开始日期就返回 null，表示不做周次过滤 */
@@ -1630,6 +1742,7 @@
         addTask, updateTask, removeTask, taskTree,
         statsOfDay, statsRange, sessionsOfDay,
         topPlaces, peakHours, subjectBreakdown, fragmentStats, weekReport, weekLine,
+        courseAliases, courseRules, matchCourse, inferCourse,
         focusHourStats, bestFocusHours, distractionBreakdown,
         bumpStreak, useStreakCard, streakCardState, dayDiff, level, badgeCatalog,
         takeNewBadges,

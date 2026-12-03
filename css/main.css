@@ -2185,3 +2185,197 @@ button[disabled]:hover {
 .pause-alert-bar .mini-btn {
     flex-shrink: 0;
 }
+
+/* --------------------------------------------------------------------------
+   轻提示
+   一条，顶部居中，两秒淡出。不用弹窗：这类反馈是「顺手告诉你一声」，
+   弹窗要动手关，成本比消息本身还高。
+   -------------------------------------------------------------------------- */
+.app-toast {
+    position: fixed;
+    top: 18px;
+    left: 50%;
+    transform: translate(-50%, -10px);
+    z-index: 90;
+    max-width: 460px;
+    padding: 9px 16px;
+    border-radius: 999px;
+    background: var(--ink-1);
+    color: var(--card);
+    font-size: 13px;
+    line-height: 1.5;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.app-toast.is-on {
+    opacity: 1;
+    transform: translate(-50%, 0);
+}
+
+/* --------------------------------------------------------------------------
+   复习队列
+   从「四 · 自我管理」搬到任务树下面之后重做的版式：
+   每条一行，左边任务名、中间第几轮和逾期天数、右边三个出口。
+   -------------------------------------------------------------------------- */
+.review-count {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 400;
+    line-height: 1.7;
+    color: var(--ink-3);
+    background: transparent;
+}
+
+/* 有到期的时候才亮：平时是个空 span，不该占视觉重量 */
+.review-count.is-due {
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.review-list {
+    margin-top: 4px;
+}
+
+.review-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 4px;
+    border-bottom: 1px dashed var(--line-soft);
+    font-size: 13.5px;
+}
+
+.review-row:last-child {
+    border-bottom: none;
+}
+
+.review-name {
+    flex: 1;
+    min-width: 0;
+    color: var(--ink-1);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.review-meta {
+    flex-shrink: 0;
+    font-size: 12px;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+}
+
+/* 逾期不是错误，但也不能和正常到期一个颜色——堆久了人会麻木 */
+.review-row.is-late .review-meta {
+    color: var(--accent);
+}
+
+.review-ops {
+    flex-shrink: 0;
+    display: flex;
+    gap: 6px;
+}
+
+.review-ops .mini-btn {
+    height: 26px;
+    padding: 0 10px;
+    font-size: 12px;
+}
+
+/* 主操作要和另两个「推一推」的按钮区分开：
+   三个按钮长得一样时，人会随手点最左边那个，而不是最该点那个 */
+.review-ops .mini-btn.is-primary {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.review-future {
+    margin-top: 10px;
+    border-top: 1px dashed var(--line-soft);
+    padding-top: 8px;
+}
+
+.review-future summary {
+    font-size: 12px;
+    color: var(--ink-3);
+    cursor: pointer;
+    list-style: none;
+}
+
+.review-future summary::-webkit-details-marker {
+    display: none;
+}
+
+.review-future summary::before {
+    content: '▸ ';
+    font-size: 10px;
+}
+
+.review-future[open] summary::before {
+    content: '▾ ';
+}
+
+.review-future-row {
+    display: flex;
+    gap: 10px;
+    padding: 4px 0;
+    font-size: 12.5px;
+    color: var(--ink-2);
+}
+
+.review-future-day {
+    flex-shrink: 0;
+    width: 42px;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+}
+
+.review-future-more {
+    margin: 6px 0 0;
+    font-size: 12px;
+    color: var(--ink-3);
+}
+
+/* 「今日三件事」下面那一行：还有几件要复习 */
+.plan-review-hint {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 10px 0 0;
+    padding-top: 9px;
+    border-top: 1px dashed var(--line-soft);
+    font-size: 12.5px;
+    color: var(--ink-2);
+}
+
+.plan-review-hint b {
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+}
+
+.plan-review-hint .mini-btn {
+    height: 24px;
+    padding: 0 10px;
+    font-size: 12px;
+}
+
+/* 从上面跳下来时闪一下：滚过去只是「到了」，闪一下才是「就是这张」 */
+.card.is-flash {
+    animation: card-flash 1.1s ease-out;
+}
+
+@keyframes card-flash {
+    0% {
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent);
+    }
+
+    100% {
+        box-shadow: 0 0 0 3px transparent;
+    }
+}

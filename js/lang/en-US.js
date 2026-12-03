@@ -532,6 +532,32 @@ window.I18N_EN = {
 
     // ---- 图表 -------------------------------------------------------------
     "学科时间分布": "Time by subject",
+    "科目时间分布": "Time by course",
+    "未归类": "Unassigned",
+    "复习": "Review",
+    "（做完的任务到点回来一次）": "(finished tasks come back on schedule)",
+    "{n} 件到期": "{n} due",
+    "今天没有到期的复习。做完一件事勾上，明天它会自己回来。":
+        "Nothing due today. Check off a task and it comes back tomorrow.",
+    "第 {n} 次 · 逾期 {d} 天": "Round {n} · {d} days overdue",
+    "第 {n} 次 · 今天到期": "Round {n} · due today",
+    "复习完了": "Reviewed",
+    "推迟到明天": "Push to tomorrow",
+    "明天": "Tomorrow",
+    "这一轮不再复习": "Skip this round",
+    "接下来还有 {n} 件，最近一件是 {when}": "{n} more coming, next on {when}",
+    "还有 {n} 件没列出来": "{n} more not listed",
+    "「{name}」{n} 天后再来一次": "\"{name}\" comes back in {n} days",
+    "这条复习到此结束": "That was the last round",
+    "明天再来": "Moved to tomorrow",
+    "「{name}」已排入复习 · 明天回来": "\"{name}\" queued for review tomorrow",
+    "已删除任务": "Deleted task",
+    "还有 {n} 件要复习": "{n} still to review",
+    "去看看": "Go see",
+    "按任务名匹配课表，对不上的记「未归类」":
+        "Matched to your timetable by task name; unmatched counts as Unassigned",
+    "还没匹配到具体课程。把课表填上，同名课程的任务会自动归过去":
+        "No course matched yet. Fill in your timetable and tasks with matching names will be assigned automatically",
     "五维专注画像": "Five-dimension profile",
     "由真实记录推算，非测评量表": "Computed from real records, not a survey",
     "通用": "General",
