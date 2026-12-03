@@ -199,6 +199,64 @@ app.whenReady().then(async () => {
     ok('绕过按钮直接调也不会写脏数据', distract.guard === 'flex');
 
     // =====================================================================
+    // D2. 记一次分心之后立刻问原因
+    //
+    // 用户 2026-12-03：「记一次分心不会让你填原因啊」。
+    // 原来只落一条记录，原因要自己滚到列表里再点「补原因」——
+    // 十几条记录长得一样，事后分不清哪条是哪次。
+    // =====================================================================
+    const manualWhy = await js(`(function(){
+        Store.data.distractions.length = 0;
+        Monitor.stop();
+        Monitor._setDeps({
+            idle: function(){ return 3; },
+            sample: { app: 'winword', title: '章节', at: Date.now() },
+            web: function(){ return null; },
+        });
+        Monitor.start('sess-manual', { onEvent: function(){}, manual: true });
+        isFocusing = true;
+
+        logDistractionManually();
+        const modal = document.getElementById('global-modal').style.display;
+        const title = document.getElementById('modal-title').textContent;
+        const opts = [...document.querySelectorAll('#modal-body .btn-group button')].map((b) => b.textContent);
+
+        const first = document.querySelector('#modal-body .btn-group button');
+        if (first) first.click();
+        const rec = Store.data.distractions[Store.data.distractions.length - 1];
+        const afterPick = document.getElementById('global-modal').style.display;
+
+        Monitor.stop();
+        isFocusing = false;
+        syncDistractButtons();
+        return { modal, title, opts, why: rec && rec.why, afterPick, n: Store.data.distractions.length };
+    })()`);
+    ok('记一次分心后当场弹出原因选择',
+        manualWhy.modal === 'flex' && /为什么走了神/.test(manualWhy.title || ''), manualWhy.title);
+    ok('选项就是那五条', manualWhy.opts.length === 5, JSON.stringify(manualWhy.opts));
+    ok('只落了一条记录', manualWhy.n === 1, String(manualWhy.n));
+    ok('选完原因写进同一条记录',
+        manualWhy.why === manualWhy.opts[0], manualWhy.why);
+    ok('选完弹窗关掉', manualWhy.afterPick === 'none', manualWhy.afterPick);
+
+    // 手动记的一条不该再打扰：不响、不闪、不弹「快回来」
+    const quiet = await js(`(function(){
+        const bars = () => document.querySelectorAll('#comeback-bar').length;
+        const before = bars();
+        onFocusDistraction({ id: 'm1', kind: 'manual', counted: true, level: 'light', seconds: 0 });
+        const afterManual = bars();
+        onFocusDistraction({ id: 's1', kind: 'switch', counted: true, level: 'heavy', seconds: 70, app: 'msedge' });
+        const afterSwitch = bars();
+        const bar = document.getElementById('comeback-bar');
+        if (bar) bar.remove();
+        return { before, afterManual, afterSwitch };
+    })()`);
+    ok('手动记的分心不弹「快回来」',
+        quiet.afterManual === quiet.before, JSON.stringify(quiet));
+    ok('真实走神照旧弹「快回来」',
+        quiet.afterSwitch > quiet.afterManual, JSON.stringify(quiet));
+
+    // =====================================================================
     // E. 补原因：能标、能改、能清，标完有汇总
     // =====================================================================
     const whyFlow = await js(`(function(){
