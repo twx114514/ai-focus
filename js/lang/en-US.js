@@ -992,4 +992,9 @@ window.I18N_EN = {
     "专注期间上过的网站会出现在这里。": "Sites visited during a session show up here.",
     "五个数怎么算的": "How the five scores are computed",
     "都看{n}": "all over {n}",
+    "5–120": "5–120",
+    "自定义 5–120 分钟": "Custom, 5–120 minutes",
+    "少于 5 分钟，按 5 分钟算": "Under 5 minutes — it will run 5",
+    "超过 120 分钟，按 120 分钟算": "Over 120 minutes — it will run 120",
+    "填 5–120 之间的整数": "Enter a whole number from 5 to 120",
 };

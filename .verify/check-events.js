@@ -288,6 +288,95 @@ app.whenReady().then(async () => {
     ok('确认入定与我知道了并排（两个按钮）', modal.n === 2, modal.n);
     ok('两个按钮顶端对齐', modal.tops.length === 2 && modal.tops[0] === modal.tops[1], JSON.stringify(modal.tops));
 
+    // ---- 8.5 自定义时长的边界 ----
+    // 用户 2026-12-03 报：「自定义时长最少为5，但未说明且可以填小于5的值
+    // 但仍然按照5分钟运行」。min="5" 只是表单校验属性，用户填 2 照样收，
+    // 代码里 Math.max(5,...) 悄悄改成 5——框里留着 2，实际跑 5。
+    const dur = await js(`(function(){
+        startPomodoro();
+        const el = document.getElementById('dur-custom');
+        const tip = document.getElementById('dur-tip');
+        const pv = () => Number(document.getElementById('dur-preview').textContent);
+        const r = {};
+        r.placeholder = el.placeholder;
+        r.tipIdle = tip ? tip.textContent.trim() : null;
+
+        el.value = '2'; onDurationCustom(el);
+        r.lowPreview = pv(); r.lowBad = el.classList.contains('is-bad');
+        r.lowTip = tip.textContent.trim();
+
+        el.value = '999'; onDurationCustom(el);
+        r.highPreview = pv(); r.highBad = el.classList.contains('is-bad');
+        r.highTip = tip.textContent.trim();
+
+        el.value = '45'; onDurationCustom(el);
+        r.okPreview = pv(); r.okBad = el.classList.contains('is-bad');
+        r.okTip = tip.textContent.trim();
+
+        // 失焦：把越界的数字改成实际会用的值，框里和预览不再打架
+        el.value = '2'; onDurationCustom(el); settleDurationCustom(el);
+        r.settled = el.value; r.settledPreview = pv(); r.settledBad = el.classList.contains('is-bad');
+
+        // 清空：待定值保持上一个，不回到默认
+        el.value = ''; onDurationCustom(el);
+        r.emptyPreview = pv();
+
+        closeModal();
+        return r;
+    })()`);
+    ok('自定义框写明取值范围',
+        /5/.test(dur.placeholder || '') && /120/.test(dur.tipIdle || ''),
+        dur.placeholder + ' | ' + dur.tipIdle);
+    ok('填 2 时预览按 5 分钟算', dur.lowPreview === 5, String(dur.lowPreview));
+    ok('填 2 时输入框标红，并说清「按 5 分钟算」',
+        dur.lowBad === true && /按 5 分钟算/.test(dur.lowTip || ''), dur.lowTip);
+    ok('填 999 时按 120 分钟算，并说清',
+        dur.highPreview === 120 && /按 120 分钟算/.test(dur.highTip || ''), dur.highTip);
+    ok('填 45 时不标红、提示回到常态',
+        dur.okPreview === 45 && dur.okBad === false && !/按/.test(dur.okTip || ''),
+        dur.okPreview + ' | ' + dur.okTip);
+    ok('失焦后框里的 2 变成 5，不再和预览打架',
+        dur.settled === '5' && dur.settledPreview === 5 && dur.settledBad === false,
+        JSON.stringify(dur));
+    ok('清空输入框不改变待定值', dur.emptyPreview === 5, String(dur.emptyPreview));
+
+    // 建议行是开窗那一刻算的，用户把时长改短后它得自己收回——
+    // 否则「我选了 5 分钟，它还在劝我用 17」
+    const sugVis = await js(`(function(){
+        const oldLast = Store.settings.lastFocusMin;
+        const oldSess = Store.data.sessions.slice();
+        Store.data.sessions.length = 0;
+        const base = new Date().toISOString();
+        for (let i = 0; i < 20; i++) {
+            Store.data.sessions.push({
+                id: 'v' + i, task: 't', plannedMin: i % 2 ? 24 : 20,
+                startedAt: base, endedAt: base, day: Store.todayKey(),
+                minutes: i < 12 ? 0 : 22, distractions: 0, aborted: i < 12,
+            });
+        }
+        Store.settings.lastFocusMin = 30;
+        startPomodoro();
+        const p = document.getElementById('dur-suggest');
+        const shown = () => !!p && p.style.display !== 'none';
+        const r = { has: !!p, before: shown() };
+
+        const el = document.getElementById('dur-custom');
+        el.value = '5'; onDurationCustom(el);
+        r.after = shown();
+
+        el.value = '30'; onDurationCustom(el);
+        r.back = shown();
+
+        closeModal();
+        Store.settings.lastFocusMin = oldLast;
+        Store.data.sessions.length = 0;
+        oldSess.forEach((s) => Store.data.sessions.push(s));
+        return r;
+    })()`);
+    ok('选 30 分钟时建议出现', sugVis.has && sugVis.before === true, JSON.stringify(sugVis));
+    ok('把时长改成 5 之后建议自己收回', sugVis.after === false, JSON.stringify(sugVis));
+    ok('又把时长改回 30，建议回来', sugVis.back === true, JSON.stringify(sugVis));
+
     // ---- 9. 连续打开两次，关闭按钮不能丢 ----
     // 报障现场就是"第二次打开弹窗，底下只剩一个按钮"
     const twice = await js(`(function(){

@@ -53,6 +53,24 @@ app.whenReady().then(async () => {
     img = await win.webContents.capturePage();
     fs.writeFileSync(path.join(OUT, 'sug-2-modal.png'), img.toPNG());   // 已选 30：该出现建议
 
+    // 自定义框填 2：红框 + 说清「按 5 分钟算」
+    await js(`(function(){
+        const el = document.getElementById('dur-custom');
+        el.value = '2'; onDurationCustom(el); el.focus();
+    })()`);
+    await new Promise((r) => setTimeout(r, 350));
+    img = await win.webContents.capturePage();
+    fs.writeFileSync(path.join(OUT, 'sug-3-low.png'), img.toPNG());
+
+    // 失焦：框里改回 5，提示复位
+    await js(`(function(){
+        const el = document.getElementById('dur-custom');
+        settleDurationCustom(el); el.blur();
+    })()`);
+    await new Promise((r) => setTimeout(r, 350));
+    img = await win.webContents.capturePage();
+    fs.writeFileSync(path.join(OUT, 'sug-4-settled.png'), img.toPNG());
+
     console.log('OK');
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { }
     app.exit(0);

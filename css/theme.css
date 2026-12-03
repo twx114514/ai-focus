@@ -1282,6 +1282,25 @@ body.night-mode .paper-hint { color: var(--ink-2); }
     color: var(--ink-2);
 }
 
+/* 填了越界的数：边框变红，和下面那行提示一起说清「会按多少算」 */
+.dur-custom.is-bad {
+    border-color: #c84b31;
+    color: #c84b31;
+}
+
+/* 自定义框的范围说明。原来这个范围只写在 input 的 min/max 里——
+   那是给表单校验看的，用户一个字都看不到，填 2 也照样能填进去 */
+.dur-tip {
+    margin: 6px 0 0;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--ink-3);
+}
+
+.dur-tip.is-bad {
+    color: #c84b31;
+}
+
 /* 暂停时整页降饱和度，一眼看出"现在没在计时" */
 body.is-paused .focus-progress {
     stroke: var(--ink-3);

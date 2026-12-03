@@ -918,6 +918,9 @@ function pad(n) { return String(n).padStart(2, '0'); }
 // 本次要用的时长。放在模块级，是因为确认框里的胶囊按钮点一下只是改它，
 // 真正开始要等用户点「确认入定」——中间隔着一次用户操作，不能提前写进设置。
 let pendingMinutes = 25;
+// 打开确认框那一刻算出的建议。留着是为了在用户改时长之后重新判断
+// 这条建议还该不该挂着——见 syncSuggestVisibility()
+let pendingSuggest = null;
 
 /**
  * 按历史完成率给一个时长建议。
@@ -1016,8 +1019,11 @@ function startPomodoro(element, opts) {
     chips.sort((a, b) => a - b);
 
     const suggest = suggestFocusMinutes();
+    pendingSuggest = suggest;
+    // 弹窗打开时按当时的时长判断一次；用户改完时长还要再判（syncSuggestVisibility），
+    // 否则「我选了 5 分钟，它还在劝我用 17」——那条建议是开窗时算的，不会自己消失
     const suggestHTML = shouldShowSuggest(suggest, pendingMinutes)
-        ? `<p style="font-size:12px;color:#c84b31;margin:10px 0 0;line-height:1.8;">
+        ? `<p id="dur-suggest" style="font-size:12px;color:#c84b31;margin:10px 0 0;line-height:1.8;">
               ${T('建议 {n} 分钟：{why}', { n: `<b>${suggest.min}</b>`, why: suggest.why })}
               <button class="mini-btn" style="margin-left:6px;height:24px;padding:0 8px;"
                   onclick="pickDuration(${suggest.min})">${T('用 {n}', { n: suggest.min })}</button>
@@ -1029,9 +1035,10 @@ function startPomodoro(element, opts) {
         <div class="dur-row" id="dur-row">
             ${chips.map((m) => `<button type="button" class="mini-btn dur-chip${m === pendingMinutes ? ' active' : ''}"
                 data-min="${m}" onclick="pickDuration(${m}, this)">${m}</button>`).join('')}
-            <input type="number" id="dur-custom" class="dur-custom" min="5" max="120" placeholder="${T('自定义')}"
-                   oninput="onDurationCustom(this)">
+            <input type="number" id="dur-custom" class="dur-custom" min="5" max="120" placeholder="${T('5–120')}"
+                   oninput="onDurationCustom(this)" onblur="settleDurationCustom(this)">
         </div>
+        <p id="dur-tip" class="dur-tip">${T('自定义 5–120 分钟')}</p>
         ${suggestHTML}
         <p style="margin:14px 0 10px;">${T('本次将专注 {n} 分钟', { n: `<b id="dur-preview">${pendingMinutes}</b>` })}<br>${T('目标：{name}', { name: `<b>${escapeHTML(taskName)}</b>` })}</p>
         <label style="display:flex;gap:8px;align-items:center;font-size:13px;color:#666;">
@@ -1045,10 +1052,26 @@ function startPomodoro(element, opts) {
     btn.onclick = () => {
         const tmp = document.getElementById('commit-check-tmp');
         if (!tmp || !tmp.checked) { if (tmp) tmp.focus(); return; }
+        // 用键盘直接回车/点确认时，blur 不一定先发生——再结算一次，
+        // 免得框里还留着 2 就按 5 开始入定，人却以为是 2
+        const custom = document.getElementById('dur-custom');
+        if (custom) settleDurationCustom(custom);
         closeModal();
         reallyStart(pendingMinutes, taskName, taskId);
     };
     modalActions(btn);
+}
+
+/**
+ * 时长变了之后，重判那条建议还该不该挂着。
+ *
+ * 建议是按「打开弹窗那一刻的时长」算的，用户把时长改成 5 之后，
+ * 原来那句「建议 17 分钟」就成了对着干——它不会自己消失。
+ */
+function syncSuggestVisibility() {
+    const el = document.getElementById('dur-suggest');
+    if (!el) return;
+    el.style.display = shouldShowSuggest(pendingSuggest, pendingMinutes) ? '' : 'none';
 }
 
 /** 点时长胶囊：只改待定值和预览，不动设置 */
@@ -1057,19 +1080,66 @@ function pickDuration(m, el) {
     document.querySelectorAll('.dur-chip').forEach((b) => b.classList.remove('active'));
     if (el) el.classList.add('active');
     const custom = document.getElementById('dur-custom');
-    if (custom) custom.value = '';
+    if (custom) {
+        custom.value = '';
+        custom.classList.remove('is-bad');
+    }
+    const tip = document.getElementById('dur-tip');
+    if (tip) { tip.textContent = T('自定义 5–120 分钟'); tip.classList.remove('is-bad'); }
     const prev = document.getElementById('dur-preview');
     if (prev) prev.textContent = pendingMinutes;
+    syncSuggestVisibility();
 }
 
-/** 自定义输入框：边打边同步预览，离开时把胶囊的选中态清掉 */
+/**
+ * 自定义输入框：边打边同步预览。
+ *
+ * 越界不静默夹取——填 2 会按 5 分钟跑，如果界面上一个字不说，用户
+ * 以为自己在做 2 分钟。所以这里三件事一起做：预览立刻显示实际会用的值、
+ * 输入框标红、下面那行字说清「按 5 分钟算」。真正把数字改掉放到失焦时
+ * （settleDurationCustom），否则想打 15 的人刚敲一个 1 就被改成 5。
+ */
 function onDurationCustom(el) {
-    const v = parseInt(el.value, 10);
-    if (!Number.isFinite(v)) return;
+    const raw = String(el.value || '').trim();
+    const tip = document.getElementById('dur-tip');
+    const say = (msg) => {
+        if (!tip) return;
+        tip.textContent = msg || T('自定义 5–120 分钟');
+        tip.classList.toggle('is-bad', !!msg);
+        el.classList.toggle('is-bad', !!msg);
+    };
+
+    if (raw === '') { say(''); return; }          // 清空了：待定值保持上一个，等他自己填或点胶囊
+    const v = parseInt(raw, 10);
+    if (!Number.isFinite(v)) { say(T('填 5–120 之间的整数')); return; }
+
+    if (v < 5) say(T('少于 5 分钟，按 5 分钟算'));
+    else if (v > 120) say(T('超过 120 分钟，按 120 分钟算'));
+    else say('');
+
     pendingMinutes = Math.max(5, Math.min(120, v));
     document.querySelectorAll('.dur-chip').forEach((b) => b.classList.remove('active'));
     const prev = document.getElementById('dur-preview');
     if (prev) prev.textContent = pendingMinutes;
+    syncSuggestVisibility();
+}
+
+/**
+ * 离开输入框时把越界的值改成实际会用的值。
+ *
+ * 不这么做的话，框里留着 2、下面写着「本次将专注 5 分钟」，
+ * 两个数字同时挂在眼前，用户不知道该信哪个。
+ */
+function settleDurationCustom(el) {
+    const raw = String(el.value || '').trim();
+    if (raw === '') return;
+    const v = parseInt(raw, 10);
+    if (!Number.isFinite(v)) { el.value = ''; onDurationCustom(el); return; }
+    const clamped = Math.max(5, Math.min(120, v));
+    if (clamped !== v) {
+        el.value = String(clamped);
+        onDurationCustom(el);   // 回填后再走一遍，提示就跟着复位了
+    }
 }
 
 function reallyStart(minutes, taskName, taskId) {
