@@ -2006,6 +2006,37 @@ button[disabled]:hover {
 
 .why-rest { color: var(--ink-3); }
 
+/* 自己写一句原因。五个选项覆盖不了「室友在说话」「手机弹窗」这种具体的事，
+   所以留一个输入框——标签是给自己看的，用词也该是自己的 */
+.why-custom-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    margin: 12px 0 0;
+}
+
+.why-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 32px;
+    padding: 0 9px;
+    font-size: 13px;
+    font-family: inherit;
+    color: var(--ink-1);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    outline: none;
+}
+
+.why-input:focus {
+    border-color: var(--accent);
+}
+
+.why-input::placeholder {
+    color: var(--ink-3);
+}
+
 /* ==========================================================================
    轻提示（toast）
    目前只有「解锁成就」用。放右下角、不拦交互、不要求点「知道了」——

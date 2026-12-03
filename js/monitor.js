@@ -431,12 +431,20 @@
             const isBrowser = !!(window.AppRules && window.AppRules.isBrowser
                 && window.AppRules.isBrowser(appFull));
             if (isBrowser) {
+                // 心跳可能是上一个标签页的：扩展只在切标签时报一次，
+                // MV3 的 service worker 睡下去之后，切走那一下不一定报得出来。
+                // 拿当前窗口标题对一下——对不上就当没有心跳，退回标题判定。
+                // 不做这一步，就会出现「我在查单词，它却说我刚从 B站走神」
+                const webOk = web && web.host && (window.AppRules && AppRules.webMatchesTitle
+                    ? AppRules.webMatchesTitle(web.title, title)
+                    : true);
+
                 // 站名要能当「去哪了」用，所以两路都试：
                 //   ① 扩展报的域名最硬（bilibili.com），但知道它叫「B站」更好读；
                 //      认不出的长尾站点保留域名，域名本身也比「Chrome」有信息
                 //   ② 没装扩展时退到窗口标题。「哔哩哔哩」「知乎」这类站名
                 //      本来就写在标题里，认得出就不该只记成「切到 Chrome」
-                if (web && web.host) {
+                if (webOk) {
                     site = (window.AppRules && AppRules.siteName && AppRules.siteName(web.host))
                         || web.host;
                     if (web.category === 'play' && category !== 'social') category = 'fun';

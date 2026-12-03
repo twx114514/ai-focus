@@ -180,6 +180,35 @@ app.whenReady().then(async () => {
     ok('分心记录里域名不重复出现',
         !!binge && binge.times <= 1, binge && binge.times + ' 次');
 
+    // 「已经刷了 15 分钟」那个弹窗的两道闸。
+    // 用户 2026-12-04：「用浏览器查阅单词他也会提醒我」——扩展的报告是延迟到的，
+    // 人已经切去查单词了，那条「你在 B站 刷了 15 分钟」才弹出来。
+    const modalOpen = () => js(`document.getElementById('global-modal').style.display`);
+    const sendBinge = async (host) => {
+        win.webContents.send('web:report', {
+            kind: 'binge', host: host, title: 'B站视频', category: 'play',
+            reason: '连续停留 15 分钟', seconds: 900, minutes: 15, at: new Date().toISOString(),
+        });
+        await new Promise((r) => setTimeout(r, 400));
+    };
+
+    await js(`(function(){ isFocusing = false; closeModal(); WebSentinel.setPresence(null); })()`);
+    await sendBinge('bilibili.com');
+    const idleOpen = await modalOpen();
+
+    await js(`(function(){ isFocusing = true; WebSentinel.setPresence({ host: 'dict.cn', title: 'abandon - 必应词典', category: 'neutral' }); })()`);
+    await sendBinge('bilibili.com');
+    const movedOpen = await modalOpen();
+
+    await js(`WebSentinel.setPresence({ host: 'bilibili.com', title: 'B站', category: 'play' })`);
+    await sendBinge('bilibili.com');
+    const hereOpen = await modalOpen();
+
+    await js(`(function(){ isFocusing = false; closeModal(); WebSentinel.setPresence(null); })()`);
+    ok('不在专注时不弹「已经刷了」', idleOpen !== 'flex', idleOpen);
+    ok('人已经切走了，那条迟到的提醒就不弹了', movedOpen !== 'flex', movedOpen);
+    ok('还在那个站时才弹', hereOpen === 'flex', hereOpen);
+
     // ---------------------------------------------------------------------
     // 6. 专注过程中「今日已专注」应当把进行中的这一场算进去
     // ---------------------------------------------------------------------

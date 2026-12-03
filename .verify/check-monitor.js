@@ -532,6 +532,72 @@ app.whenReady().then(async () => {
         JSON.stringify(r));
 
 
+    // -----------------------------------------------------------------
+    // 八点七、心跳可能是上一个标签页的
+    //
+    // 用户 2026-12-04：「用浏览器查阅单词他也会提醒我」。
+    // 扩展只在切标签时报一次，MV3 的 service worker 睡下去之后，切走那一下
+    // 不一定报得出来，presence 里还留着上一个站（B站）。桌面端拿它判，
+    // 就变成「我在查词典，它说我刚从 B站走神」。
+    // -----------------------------------------------------------------
+    log('---- 八点七、心跳和当前页面对不上就不算数 ----');
+
+    // 31. 心跳说 B站，窗口标题是词典 → 按标题判（中性 browser）
+    r = await run({
+        idle: 3, app: 'chrome', title: 'abandon - 必应词典 - Google Chrome',
+        light: 5, heavy: 5, wait: 5300,
+        web: { host: 'bilibili.com', title: '哔哩哔哩 - 一个视频', category: 'play' },
+    });
+    ok('心跳是上一个站的（标题对不上）→ 不按它判',
+        r.length === 1 && r[0].kind === 'browser' && r[0].counted === false, JSON.stringify(r));
+
+    // 32. 心跳和窗口标题一致 → 照用
+    r = await run({
+        idle: 3, app: 'chrome', title: '哔哩哔哩 - 一个视频 - Google Chrome',
+        light: 5, heavy: 5, wait: 5300,
+        web: { host: 'bilibili.com', title: '哔哩哔哩 - 一个视频', category: 'play' },
+    });
+    ok('心跳和当前页面对得上 → 照用',
+        r.length === 1 && r[0].kind === 'switch' && r[0].counted === true, JSON.stringify(r));
+
+    // 33. 暂停期间一条都不记
+    const pauseTest = await js(`(async function(){
+        window.confirm = () => true;
+        Store.settings.stayupDay = Store.todayKey();
+        const sm = document.getElementById('stayup-modal'); if (sm) sm.style.display = 'none';
+        Store.data.distractions.length = 0;
+        Store.data.sessions.length = 0;
+        Store.settings.lightDistractSec = 1;
+        Store.settings.heavyDistractSec = 1;
+        Monitor.stop();
+        Monitor._setDeps({
+            idle: function(){ return 1; },
+            sample: { app: 'chrome', title: '哔哩哔哩 - Google Chrome', at: Date.now() },
+            web: function(){ return null; },
+        });
+        reallyStart(25, '暂停测试', null);
+
+        await Monitor._tick();                            // 建段
+        // 阈值有 5 秒下限（policy 里的 Math.max(5, ...)），等不够就记不上
+        await new Promise(function(r){ setTimeout(r, 5600); });
+        await Monitor._tick();                            // 够阈值，记一条
+        const alive = Store.data.distractions.length;
+
+        pausePomodoro();
+        const st = { paused: focusState.paused, running: Monitor.isRunning };
+        await Monitor._tick(); await Monitor._tick();
+        const after = Store.data.distractions.length;
+
+        Monitor.stop();
+        isFocusing = false;
+        focusState.paused = false;
+        return { alive, after, st };
+    })()`);
+    ok('监控是活的（暂停前确实记了一条）', pauseTest.alive === 1, JSON.stringify(pauseTest));
+    ok('暂停后 Monitor 停了', pauseTest.st && pauseTest.st.running === false, JSON.stringify(pauseTest.st));
+    ok('暂停期间再怎么 tick 都不记分心',
+        pauseTest.after === pauseTest.alive, JSON.stringify(pauseTest));
+
     // 30. 「最常去哪儿」按站名聚合，不能一半是 B站、一半是 bilibili.com
     const places = await js(`(function(){
         Store.data.distractions.length = 0;

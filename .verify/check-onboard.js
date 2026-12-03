@@ -268,10 +268,11 @@ app.whenReady().then(async () => {
         const beforeTag = rowBtn ? rowBtn.textContent : '';
         rowBtn.click();
         const modalOpen = document.getElementById('global-modal').style.display;
-        const opts = [...document.querySelectorAll('#modal-body button')].map((b) => b.textContent);
+        // 只数 .btn-group 里的——弹窗底下后来多了「记下」（自己写一句）那个按钮
+        const opts = [...document.querySelectorAll('#modal-body .btn-group button')].map((b) => b.textContent);
 
         // 真点一下「想歇一下」，和用户的操作一样
-        const pick = [...document.querySelectorAll('#modal-body button')].find((b) => b.textContent === '想歇一下');
+        const pick = [...document.querySelectorAll('#modal-body .btn-group button')].find((b) => b.textContent === '想歇一下');
         pick.click();
 
         const afterBtn = document.querySelector('#distraction-log .log-why');
@@ -306,13 +307,54 @@ app.whenReady().then(async () => {
         // 改一次：标过的再点，能把标签清掉
         const btn = [...document.querySelectorAll('#distraction-log .log-why')].find((b) => b.classList.contains('is-set'));
         btn.click();
-        const clearBtn = [...document.querySelectorAll('#modal-body button')].find((b) => /清掉/.test(b.textContent));
+        const clearBtn = [...document.querySelectorAll('#modal-body button')].find((b) => /清掉/.test(b.textContent));   // 这个只在标过之后才有，不会撞上「记下」
         const hasClear = !!clearBtn;
         if (clearBtn) clearBtn.click();
         return { noTag, hasClear, left: Store.data.distractions.filter((d) => d.why).length };
     })()`);
     ok('有没标的就提示「还有 1 条没标」', /还有 1 条没标/.test(whyMore.noTag), whyMore.noTag);
     ok('标过之后再点能清掉标签', whyMore.hasClear === true && whyMore.left === 0, String(whyMore.left));
+
+    // 自己写一句：五个选项覆盖不了「室友一直在说话」这种具体的事。
+    // 用户 2026-12-04：「补原因应当允许自行输入」。
+    const customWhy = await js(`(function(){
+        Store.data.distractions.length = 0;
+        const ev = Store.addDistraction({ kind: 'switch', detail: '切到 B站', seconds: 90, app: 'msedge' });
+        renderDistractionLog();
+        askDistractionWhy(ev.id);
+        const inp = document.getElementById('why-custom');
+        const hasInput = !!inp;
+        const hasSave = [...document.querySelectorAll('#modal-body button')].some((b) => b.textContent === '记下');
+
+        inp.value = '室友一直在说话';
+        pickCustomWhy(ev.id);
+        // 取字符串而不是对象引用——后面还会改这条记录，引用会跟着变
+        const whyAfter = Store.data.distractions.find((x) => x.id === ev.id).why;
+        const tag = document.querySelector('#distraction-log .log-why');
+
+        // 空着点「记下」不该把已有标签写空，弹窗也不该关
+        askDistractionWhy(ev.id);
+        const inp2 = document.getElementById('why-custom');
+        inp2.value = '   ';
+        pickCustomWhy(ev.id);
+        const still = Store.data.distractions.find((x) => x.id === ev.id).why;
+        const modalStill = document.getElementById('global-modal').style.display;
+        closeModal();
+
+        // 太长的截断到 12 字，否则汇总那行会被撑破
+        Store.setDistractionWhy(ev.id, '这是一句超过十二个字很多很多很多的原因');
+        const cut = Store.data.distractions.find((x) => x.id === ev.id).why;
+
+        return { hasInput, hasSave, why: whyAfter, tag: tag ? tag.textContent : '',
+                 still, modalStill, cut, cutLen: cut.length };
+    })()`);
+    ok('弹窗里有「自己写一句」的输入框和「记下」按钮',
+        customWhy.hasInput === true && customWhy.hasSave === true, JSON.stringify(customWhy));
+    ok('自己写的原因能存下来', customWhy.why === '室友一直在说话', customWhy.why);
+    ok('列表里显示的就是自己写的那句', /室友一直在说话/.test(customWhy.tag || ''), customWhy.tag);
+    ok('空着点「记下」不清掉已有标签、也不关窗',
+        customWhy.still === '室友一直在说话' && customWhy.modalStill === 'flex', customWhy.still);
+    ok('太长截到 12 字', customWhy.cutLen === 12, customWhy.cut + ' (' + customWhy.cutLen + ')');
 
     // =====================================================================
     // F. 白皮书存成图片：750 × 1334，和页面同源

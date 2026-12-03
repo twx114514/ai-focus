@@ -5091,9 +5091,25 @@ function askDistractionWhy(id) {
         <p style="font-size:14px;">${escapeHTML(ev.detail || T('一次分心'))}${dur}</p>
         <p style="font-size:13px;color:#666;margin:12px 0 10px;">${T('选一个最接近的。不选也行——归因是给你自己看的，不是交作业。')}</p>
         <div class="btn-group">${opts}</div>
+        <div class="why-custom-row">
+            <input id="why-custom" class="why-input" maxlength="12"
+                   placeholder="${T('或者自己写一句（最多 12 字）')}"
+                   onkeydown="if(event.key==='Enter'){event.preventDefault();pickCustomWhy('${id}')}">
+            <button type="button" class="mini-btn" onclick="pickCustomWhy('${id}')">${T('记下')}</button>
+        </div>
         ${ev.why ? `<p style="margin-top:12px;"><button class="mini-btn"
             onclick="pickDistractionWhy('${id}','')">${T('清掉这个标签')}</button></p>` : ''}
     `);
+}
+
+/** 自己写的那句原因。空着就什么都不做，别把空标签存进去 */
+function pickCustomWhy(id) {
+    const el = document.getElementById('why-custom');
+    const v = el ? String(el.value || '').trim() : '';
+    if (!v) { if (el) el.focus(); return; }
+    Store.setDistractionWhy(id, v);
+    closeModal();
+    renderDistractionLog();
 }
 
 function pickDistractionWhy(id, why) {

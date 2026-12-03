@@ -997,4 +997,6 @@ window.I18N_EN = {
     "少于 5 分钟，按 5 分钟算": "Under 5 minutes — it will run 5",
     "超过 120 分钟，按 120 分钟算": "Over 120 minutes — it will run 120",
     "填 5–120 之间的整数": "Enter a whole number from 5 to 120",
+    "或者自己写一句（最多 12 字）": "Or write your own (max 12 characters)",
+    "记下": "Save",
 };

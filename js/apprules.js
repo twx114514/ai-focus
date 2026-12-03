@@ -253,6 +253,25 @@
         return t;
     }
 
+    /**
+     * 心跳里的「页面标题」和当前窗口标题对不对得上。
+     *
+     * 为什么需要这一步：扩展只在切标签时报一次，而 MV3 的 service worker
+     * 空闲 30 秒就被回收，切走的那一下不一定报得出来（chrome.alarms 最小也是
+     * 30 秒）。所以 presence 里可能还留着上一个站的记录，桌面端拿它去判，
+     * 就会变成「我在查单词，它却说我刚从 B站走神」。
+     *
+     * 用「包含」不用相等：窗口标题是「页面标题 - Google Chrome」，
+     * 页面标题本身还可能被浏览器截断。取前 10 个字比对够稳，
+     * 少一边（扩展没给标题/取不到窗口标题）就不拦，沿用旧行为。
+     */
+    function webMatchesTitle(siteTitle, winTitle) {
+        const a = String(siteTitle || '').trim();
+        const b = String(winTitle || '').trim();
+        if (!a || !b) return true;
+        return b.indexOf(a.slice(0, 10)) >= 0;
+    }
+
     function norm(s) {
         return String(s || '').toLowerCase().replace(/\.exe$/, '').trim();
     }
@@ -369,7 +388,7 @@
 
     return {
         categorize, label, isBrowser, metaVerdict, CATEGORY_NAMES,
-        siteName, siteTitle, pageTitle,
+        siteName, siteTitle, pageTitle, webMatchesTitle,
         FUN_APPS, SOCIAL_APPS, STUDY_APPS, BROWSERS,
         META_FUN, META_SOCIAL, META_STUDY,
     };

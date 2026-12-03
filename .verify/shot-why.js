@@ -39,11 +39,11 @@ app.whenReady().then(async () => {
     let img = await win.webContents.capturePage();
     fs.writeFileSync(path.join(OUT, 'why-1-ask.png'), img.toPNG());
 
-    // 选「被勾走了」，看列表里那条的样子
+    // 自己写一句，看列表里那条的样子
     await js(`(function(){
-        const b = [...document.querySelectorAll('#modal-body .btn-group button')]
-            .find((x) => x.textContent === '被勾走了');
-        if (b) b.click();
+        const inp = document.getElementById('why-custom');
+        inp.value = '室友一直在说话';
+        pickCustomWhy(Store.data.distractions[0].id);
         document.getElementById('distraction-log').closest('.card').scrollIntoView({block:'center'});
     })()`);
     await new Promise((r) => setTimeout(r, 450));

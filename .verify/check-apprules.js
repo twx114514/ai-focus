@@ -101,6 +101,31 @@ ok('空产品名不会变成空白显示',
     A.label('weirdapp', meta('', '', '')) === 'weirdapp', A.label('weirdapp', meta('', '', '')));
 ok('产品名过长会截断', A.label('x', meta('A'.repeat(80), '', '')).length <= 32);
 
+// --- 「在哪」的名字：域名 / 标题 / 页面标题 ---
+const sn = (h) => A.siteName(h);
+ok('bilibili.com → B站', sn('bilibili.com') === 'B站', sn('bilibili.com'));
+ok('space.bilibili.com 归到 B站', sn('space.bilibili.com') === 'B站', sn('space.bilibili.com'));
+ok('v.qq.com 是腾讯视频，不是腾讯网', sn('v.qq.com') === '腾讯视频', sn('v.qq.com'));
+ok('news.qq.com 落到腾讯网', sn('news.qq.com') === '腾讯网', sn('news.qq.com'));
+ok('认不出的域名返回空，由调用方保留域名', sn('example.com') === '', sn('example.com'));
+
+const st = (t) => A.siteTitle(t);
+ok('标题里认得出 B站', st('哔哩哔哩 (゜-゜)つロ 干杯~') === 'B站', st('哔哩哔哩 (゜-゜)つロ 干杯~'));
+ok('「直播」这种泛词不当站名', st('某某直播 - Google Chrome') === '', st('某某直播 - Google Chrome'));
+ok('查词典的标题认不出站', st('abandon - 必应词典') === '', st('abandon - 必应词典'));
+
+const pt = (t) => A.pageTitle(t);
+ok('清掉「- Google Chrome」后缀',
+    pt('第三章 拉普拉斯变换 - Google Chrome') === '第三章 拉普拉斯变换', pt('第三章 拉普拉斯变换 - Google Chrome'));
+ok('新标签页不算一页', pt('新标签页 - Google Chrome') === '', pt('新标签页 - Google Chrome'));
+
+// --- 心跳新鲜度：标题对不上就说明那是上一个标签页 ---
+const wm = (a, b) => A.webMatchesTitle(a, b);
+ok('心跳标题和窗口标题对得上', wm('哔哩哔哩 - 一个视频', '哔哩哔哩 - 一个视频 - Google Chrome') === true);
+ok('对不上就当没有心跳（查单词被误判就是这个原因）',
+    wm('哔哩哔哩 - 一个视频', 'abandon - 必应词典 - Google Chrome') === false);
+ok('缺一边就不拦，沿用旧行为', wm('', '任意标题') === true && wm('任意标题', '') === true);
+
 console.log('\n===== 结果 =====');
 let fail = 0;
 for (const r of results) {

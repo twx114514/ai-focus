@@ -82,8 +82,21 @@
             if (typeof renderTop3 === 'function') renderTop3();
         }
 
-        // 提醒一次就够，不要每次 alarm 都弹
-        if (typeof showModal === 'function') {
+        // 提醒一次就够，不要每次 alarm 都弹。
+        //
+        // 但要过两道闸，否则就会变成「我在查单词，它弹窗说我刷了 15 分钟」：
+        //
+        // ① 只在专注期间弹。不在专注时用户没请你管他刷多久——一个常驻
+        //    后台的程序突然评价你怎么用电脑，是越界，不是贴心。
+        // ② 弹之前看一眼「现在还在不在那个站」。扩展的报告可能延迟到达，
+        //    人已经切走了才弹出来，这条提醒的时机已经错了，再弹就是打扰。
+        //    数据照记，只是不出声。
+        const hostKey = (h) => String(h || '').toLowerCase().replace(/^www\./, '');
+        const here = latest();
+        const stillThere = !here || !here.host || hostKey(here.host) === hostKey(host);
+        const focusing = (typeof isFocusing !== 'undefined') && isFocusing;
+
+        if (focusing && stillThere && typeof showModal === 'function') {
             showModal('已经刷了 ' + mins + ' 分钟',
                 '<p>你在 <b>' + esc(host) + '</b> 连续待了 ' + mins + ' 分钟。</p>'
                 + '<p style="margin-top:10px;color:var(--ink-2);">'
