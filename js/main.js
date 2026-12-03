@@ -924,7 +924,12 @@ let pendingMinutes = 25;
  * 少于 10 条记录不给——样本太小时建议等于瞎猜，还会让人以为软件在乱指挥。
  */
 function suggestFocusMinutes() {
-    const recent = Store.data.sessions.filter((s) => s.plannedMin > 0).slice(-20);
+    // endedAt 为空的是「还没结算」的场次：正在跑的、崩溃没来得及结算的。
+    // 它们 aborted 还是 false（startSession 建的时候就写的 false），
+    // 算进完成率里会让完成率虚高，建议跟着失真
+    const recent = Store.data.sessions
+        .filter((s) => s.plannedMin > 0 && s.endedAt)
+        .slice(-20);
     if (recent.length < 10) return null;
 
     const done = recent.filter((s) => !s.aborted);
@@ -934,13 +939,43 @@ function suggestFocusMinutes() {
     );
 
     if (rate < 0.6) {
-        const min = Math.max(10, Math.min(20, avgPlanned - 5));
-        return { min, why: T('最近 {n} 场完成率只有 {rate}%，{min} 分钟对现在的你是硬撑', { n: recent.length, rate: Math.round(rate * 100), min: avgPlanned }) };
+        // 建议值 = 平均计划时长往下缩 5 分钟；5 是下限，20 是上限
+        // （平均 60 分钟的人被一刀砍到 15，不是在帮他，是把他手里唯一有效的
+        //   武器收走；但也不能只缩 5 分钟，那对完成率没有任何影响）
+        const min = Math.max(5, Math.min(20, avgPlanned - 5));
+        // 已经够短了就别再缩：缩完不比现在短，这建议等于没说
+        if (min >= avgPlanned) return null;
+        // 文案里必须写清 {avg} 是哪来的。原来这里写「{min} 分钟对现在的你是硬撑」，
+        // 而 {min} 填的是 avgPlanned——22 这个数在界面上凭空出现，用户根本不知道
+        // 它是「最近 20 场你自己设定的平均」，只会以为软件在乱报一个数字
+        return {
+            min,
+            kind: 'down',
+            why: T('最近 {n} 场你平均设 {avg} 分钟，完成率只有 {rate}%；先缩 {gap} 分钟试试', {
+                n: recent.length, avg: avgPlanned, rate: Math.round(rate * 100), gap: avgPlanned - min,
+            }),
+        };
     }
     if (rate > 0.85 && avgPlanned <= 25) {
-        return { min: 45, why: T('最近 {n} 场完成率 {rate}%，还有余力往上加', { n: recent.length, rate: Math.round(rate * 100) }) };
+        return {
+            min: 45,
+            kind: 'up',
+            why: T('最近 {n} 场完成率 {rate}%，还有余力往上加', { n: recent.length, rate: Math.round(rate * 100) }),
+        };
     }
     return null;
+}
+
+/**
+ * 这条建议值不值得说出来。
+ *
+ * 不看这一眼就会出现「我选了 15，它让我用 17」——他刚刚自己把时长缩下来，
+ * 软件却按历史平均劝他往回调，读起来像两个人在拔河。
+ * 往上加的建议同理：已经选了 45，就不用再劝「试试 45」。
+ */
+function shouldShowSuggest(sug, pending) {
+    if (!sug || !sug.min) return false;
+    return sug.kind === 'up' ? sug.min > pending : sug.min < pending;
 }
 
 function startPomodoro(element, opts) {
@@ -981,7 +1016,7 @@ function startPomodoro(element, opts) {
     chips.sort((a, b) => a - b);
 
     const suggest = suggestFocusMinutes();
-    const suggestHTML = suggest
+    const suggestHTML = shouldShowSuggest(suggest, pendingMinutes)
         ? `<p style="font-size:12px;color:#c84b31;margin:10px 0 0;line-height:1.8;">
               ${T('建议 {n} 分钟：{why}', { n: `<b>${suggest.min}</b>`, why: suggest.why })}
               <button class="mini-btn" style="margin-left:6px;height:24px;padding:0 8px;"

@@ -171,28 +171,87 @@ app.whenReady().then(async () => {
 
     // ---------------- 5. 时长建议 ----------------
     const sug = await js(`(function(){
-        // 12 场里 8 场中断，完成率 33% → 该往下压
-        Store.data.sessions.length = 0;
         const base = new Date().toISOString();
-        for (let i = 0; i < 12; i++) {
+        const mk = (n, plan, abortN) => {
+            Store.data.sessions.length = 0;
+            for (let i = 0; i < n; i++) {
+                Store.data.sessions.push({
+                    id: 's' + i, task: 't' + i, plannedMin: plan,
+                    startedAt: base, endedAt: base, day: Store.todayKey(),
+                    minutes: i < abortN ? 0 : plan, distractions: 0, aborted: i < abortN,
+                });
+            }
+        };
+
+        // 12 场里 8 场中断，完成率 33% → 该往下压
+        mk(12, 25, 8);
+        const low = suggestFocusMinutes();
+
+        // 20 场、平均计划 22 分钟、8 场完成（40%）→ 建议 17，
+        // 且文案必须写清 22 是「这 20 场你自己设的平均」
+        Store.data.sessions.length = 0;
+        for (let i = 0; i < 20; i++) {
             Store.data.sessions.push({
-                id: 's' + i, task: 't' + i, plannedMin: 25,
+                id: 'a' + i, task: 't', plannedMin: i % 2 ? 24 : 20,
                 startedAt: base, endedAt: base, day: Store.todayKey(),
-                minutes: i < 8 ? 0 : 25, distractions: 0, aborted: i < 8,
+                minutes: i < 12 ? 0 : 22, distractions: 0, aborted: i < 12,
             });
         }
-        const low = suggestFocusMinutes();
+        const low22 = suggestFocusMinutes();
+
         // 全完成且只做 25 → 建议加量
-        Store.data.sessions.forEach((s) => { s.aborted = false; s.minutes = 25; });
+        mk(12, 25, 0);
         const high = suggestFocusMinutes();
+
         // 只有 5 条 → 不给建议
-        Store.data.sessions.length = 5;
+        mk(5, 25, 5);
         const few = suggestFocusMinutes();
-        return { low, high, few };
+
+        // 未结算的场次不该进统计。12 场已结算（8 中断 → 33%）+ 6 场没结算：
+        // 算进去会变成 18 场、完成率 56%，文案里那个「最近 N 场」也会跟着变
+        mk(12, 25, 8);
+        for (let i = 0; i < 6; i++) {
+            Store.data.sessions.push({
+                id: 'u' + i, task: 't', plannedMin: 25,
+                startedAt: base, endedAt: null, day: Store.todayKey(),
+                minutes: 0, distractions: 0, aborted: false,
+            });
+        }
+        const unsettled = suggestFocusMinutes();
+
+        return { low, low22, high, few, unsettled };
     })()`);
     ok('完成率低时给出更短的时长', sug.low && sug.low.min <= 20, JSON.stringify(sug.low));
+    ok('20 场平均 22 分钟 → 建议 17',
+        sug.low22 && sug.low22.min === 17, String(sug.low22 && sug.low22.min));
+    ok('文案写清 22 是「最近 20 场的平均设定」',
+        sug.low22 && /平均设 22 分钟/.test(sug.low22.why || ''), sug.low22 && sug.low22.why);
+    ok('不再出现「22 分钟对现在的你是硬撑」这种没出处的说法',
+        sug.low22 && !/22 分钟对现在的你是硬撑/.test(sug.low22.why || ''),
+        sug.low22 && sug.low22.why);
     ok('完成率高时建议加量', sug.high && sug.high.min === 45, JSON.stringify(sug.high));
     ok('样本不足时闭嘴', sug.few === null, JSON.stringify(sug.few));
+    ok('没结算的场次不算进「最近 N 场」',
+        sug.unsettled && /最近 12 场/.test(sug.unsettled.why || ''),
+        sug.unsettled && sug.unsettled.why);
+
+    // 建议值和当前选择打架时不说：他刚把时长缩到 15，不该再劝他回 17
+    const show = await js(`(function(){
+        const down = { min: 17, kind: 'down', why: 'x' };
+        const up = { min: 45, kind: 'up', why: 'x' };
+        return {
+            shorter: shouldShowSuggest(down, 30),   // 选的比建议长 → 该说
+            already: shouldShowSuggest(down, 15),   // 已经更短 → 别说了
+            same: shouldShowSuggest(down, 17),      // 一样 → 别说了
+            roomier: shouldShowSuggest(up, 25),     // 有余力往上加 → 该说
+            done: shouldShowSuggest(up, 45),        // 已经加到 45 → 别说了
+            none: shouldShowSuggest(null, 25),
+        };
+    })()`);
+    ok('选的比建议长时才劝缩短', show.shorter === true, JSON.stringify(show));
+    ok('已经自己缩得更短就不再劝', show.already === false && show.same === false, JSON.stringify(show));
+    ok('加量建议只在还没加到位时说', show.roomier === true && show.done === false, JSON.stringify(show));
+    ok('没有建议时什么都不显示', show.none === false, JSON.stringify(show));
 
     // ---------------- 6. 统计口径 ----------------
     const modes = await js(`(function(){

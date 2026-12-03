@@ -687,7 +687,7 @@ window.I18N_EN = {
     "自定义": "Custom",
     "建议 {n} 分钟：{why}": "Suggested: {n} minutes — {why}",
     "用 {n}": "Use {n}",
-    "最近 {n} 场完成率只有 {rate}%，{min} 分钟对现在的你是硬撑": "Only {rate}% of your last {n} sessions finished; {min} minutes is a stretch right now",
+    "最近 {n} 场你平均设 {avg} 分钟，完成率只有 {rate}%；先缩 {gap} 分钟试试": "Across your last {n} sessions you set {avg} minutes on average and only {rate}% finished; try {gap} minutes shorter",
     "最近 {n} 场完成率 {rate}%，还有余力往上加": "{rate}% of your last {n} sessions finished; you have room for more",
     "已获得": "Unlocked",
     "全部成就 · {a} / {b}": "All achievements · {a} / {b}",
