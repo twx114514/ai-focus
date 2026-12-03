@@ -164,20 +164,38 @@
             const m = Math.max(1, Math.round((idleSec || 0) / 60));
             return `离开电脑前，未操作 ${m} 分钟`;
         }
+
+        // 能说清「在哪个站」就说清。只写「切到 Chrome」等于把判断推回给用户——
+        // 他还得自己回忆那一分钟在干嘛，而这正是这条记录该替他记住的事。
+        // 站名 > 页面标题 > 程序名，三级依次退。
+        //
+        // 注意 site 里放的是站名（B站/知乎），不是域名：域名虽然硬，但
+        // 「在 Edge 看 bilibili.com」不如「在 Edge 看 B站」像人话，
+        // 而 Top 3 那种按去向聚合的地方，两个写法会分裂成两行。
+        const rawPage = site ? '' : ((window.AppRules && AppRules.pageTitle)
+            ? AppRules.pageTitle(title)
+            : String(title || '').trim());
+        // 页面标题可以很长（论文标题、搜索词）。记录是一行字，截到 30 字，
+        // 再多就把「补原因」那个按钮挤到下一行去了
+        const page = rawPage.length > 30 ? rawPage.slice(0, 30) + '…' : rawPage;
+
         if (type === 'study') {
-            // 浏览器里看文档时，写出具体站点比「在 Edge 里」有用得多
+            // 浏览器里看文档时，写出具体站点比「在 Edge 里」有用得多。
+            // 但这里**只写站名**，不回落到页面标题：Word 的标题就是文件名，
+            // 「在 Word：辞职信.docx」这种东西不该被悄悄记进磁盘。
+            // 学习记录本来就不打扰人，少写一句比多存一份敏感信息好
             return site ? `在 ${where} 看 ${site}` : `在 ${where} 里`;
         }
         if (type === 'browser') {
-            if (site) return `在 ${where}：${site}（用途不明）`;
-            const t = String(title || '').trim();
-            // 「新标签页」这类是浏览器自己填的占位标题，不含任何信息。
-            // 拿它当说明，等于告诉用户「你在浏览器：新标签页」，纯噪音
-            const useless = !t || /^(新标签页|新建标签页|new tab|about:blank|untitled)/i.test(t);
-            return useless ? '在浏览器（用途不明）' : `在浏览器：${t.slice(0, 24)}`;
+            const what = site || page;
+            return what ? `在 ${where}：${what}（用途不明）` : '在浏览器（用途不明）';
         }
         // fun / social
-        return site ? `在 ${where} 看 ${site}` : `切到 ${where}`;
+        if (site) return `在 ${where} 看 ${site}`;
+        if (page) return `在 ${where}：${page}`;
+        // 到这一步是真的没读到：扩展没装、标题也只是一句「新标签页」。
+        // 写死「切到 Chrome」会让人以为记下了、只是没显示，说清没读到更负责
+        return `在 ${where}（页面没读到）`;
     }
 
     // -----------------------------------------------------------------------
@@ -412,10 +430,20 @@
             let site = '';
             const isBrowser = !!(window.AppRules && window.AppRules.isBrowser
                 && window.AppRules.isBrowser(appFull));
-            if (web && web.host && isBrowser) {
-                site = web.host;
-                if (web.category === 'play' && category !== 'social') category = 'fun';
-                else if (web.category === 'work') category = 'study';
+            if (isBrowser) {
+                // 站名要能当「去哪了」用，所以两路都试：
+                //   ① 扩展报的域名最硬（bilibili.com），但知道它叫「B站」更好读；
+                //      认不出的长尾站点保留域名，域名本身也比「Chrome」有信息
+                //   ② 没装扩展时退到窗口标题。「哔哩哔哩」「知乎」这类站名
+                //      本来就写在标题里，认得出就不该只记成「切到 Chrome」
+                if (web && web.host) {
+                    site = (window.AppRules && AppRules.siteName && AppRules.siteName(web.host))
+                        || web.host;
+                    if (web.category === 'play' && category !== 'social') category = 'fun';
+                    else if (web.category === 'work') category = 'study';
+                } else if (window.AppRules && AppRules.siteTitle) {
+                    site = AppRules.siteTitle(title);
+                }
             }
 
             const cfg = Store.settings;

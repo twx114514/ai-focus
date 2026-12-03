@@ -432,7 +432,7 @@ app.whenReady().then(async () => {
     ok('扩展说是娱乐站 → 记 switch 并计入分心',
         webPlay && webPlay.kind === 'switch' && webPlay.counted === true, JSON.stringify(webPlay));
     ok('文案写出具体站点，不再只是「打开 Edge」',
-        webPlay && /bilibili\.com/.test(webPlay.detail || ''), webPlay && webPlay.detail);
+        webPlay && /B站/.test(webPlay.detail || ''), webPlay && webPlay.detail);
 
     // 21. 扩展说是学习站 → study，不打扰
     r = await run({
@@ -443,7 +443,7 @@ app.whenReady().then(async () => {
     const webWork = only(r);
     ok('扩展说是学习站 → study，不计分心',
         webWork && webWork.kind === 'study' && webWork.counted === false, JSON.stringify(webWork));
-    ok('学习站也写出域名', webWork && /github\.com/.test(webWork.detail || ''), webWork && webWork.detail);
+    ok('学习站也写出站点名', webWork && /GitHub/.test(webWork.detail || ''), webWork && webWork.detail);
 
     // 22. 扩展也判不出来 → 仍是中性 browser
     r = await run({
@@ -471,7 +471,7 @@ app.whenReady().then(async () => {
     });
     const paperPlay = only(r);
     ok('纸质模式下刷抖音 → 仍然记一条并提醒',
-        paperPlay && paperPlay.counted === true && /douyin\.com/.test(paperPlay.detail || ''),
+        paperPlay && paperPlay.counted === true && /抖音/.test(paperPlay.detail || ''),
         JSON.stringify(paperPlay));
 
     // 25. 纸质模式 + 学习站 → 放过（这才是纸面模式的用途）
@@ -482,6 +482,68 @@ app.whenReady().then(async () => {
     });
     ok('纸质模式看知网 → 不记', r.length === 0, JSON.stringify(r));
 
+    // -----------------------------------------------------------------
+    // 八点六、没装扩展时，窗口标题里的站名也得写出来
+    //
+    // 用户 2026-12-03 报的：「我认为还是应该写网站而不是单写一个浏览器吧。
+    // 就算能自己补充原因，这也不太负责」。
+    // 原来 fun/social 分支只写「切到 Chrome」——标题里明明有站名却不读，
+    // 等于把「刚才在干嘛」这个判断推回给用户。
+    // -----------------------------------------------------------------
+    log('---- 八点六、没装扩展：认窗口标题里的站名 ----');
+
+    // 26. 标题里带站名 → 写站名，不写浏览器
+    r = await run({
+        idle: 3, app: 'chrome', title: '哔哩哔哩 (゜-゜)つロ 干杯~-bilibili - Google Chrome',
+        light: 5, heavy: 5, wait: 5300,
+    });
+    const titleBili = only(r);
+    ok('标题含哔哩哔哩 → 记录写「B站」',
+        titleBili && /在 Chrome 看 B站/.test(titleBili.detail || ''), titleBili && titleBili.detail);
+
+    // 27. 认得出站名的学习站 → study，detail 也写站名
+    r = await run({
+        idle: 3, app: 'msedge', title: 'GitHub - 某个仓库 - Microsoft Edge',
+        light: 5, heavy: 5, wait: 5300,
+    });
+    const titleGh = only(r);
+    ok('标题含 GitHub → study 且写站名',
+        titleGh && titleGh.kind === 'study' && /GitHub/.test(titleGh.detail || ''),
+        titleGh && titleGh.detail);
+
+    // 28. 认不出站、也判不出用途，但页面标题有内容 → 写页面标题，且清掉浏览器后缀
+    r = await run({
+        idle: 3, app: 'chrome', title: '第三章 拉普拉斯变换（第 4 页） - Google Chrome',
+        light: 5, heavy: 5, wait: 5300,
+    });
+    const titlePage = only(r);
+    ok('认不出站时写页面标题',
+        titlePage && /拉普拉斯变换/.test(titlePage.detail || ''), titlePage && titlePage.detail);
+    ok('页面标题里不拖一串「- Google Chrome」',
+        titlePage && !/Google Chrome/i.test(titlePage.detail || ''), titlePage && titlePage.detail);
+
+    // 29. 标题是浏览器自己的占位（新标签页）→ 没有站也没有页，如实说用途不明
+    r = await run({
+        idle: 3, app: 'chrome', title: '新标签页 - Google Chrome',
+        light: 5, heavy: 5, wait: 5300,
+    });
+    ok('新标签页 → 中性 browser，不编一个站名',
+        r.length === 1 && r[0].kind === 'browser' && /用途不明/.test(r[0].detail || ''),
+        JSON.stringify(r));
+
+
+    // 30. 「最常去哪儿」按站名聚合，不能一半是 B站、一半是 bilibili.com
+    const places = await js(`(function(){
+        Store.data.distractions.length = 0;
+        const add = (site) => Store.addDistraction({ kind: 'switch', detail: 'x', seconds: 30, app: 'chrome', site });
+        add('B站'); add('B站'); add('知乎'); add('');
+        return Store.topPlaces(7, 5).map(function(p){ return { key: p.key, count: p.count }; });
+    })()`);
+    ok('最常去哪儿按站名聚合',
+        places.length >= 2 && places[0].key === 'B站' && places[0].count === 2,
+        JSON.stringify(places));
+    ok('真读不到站的记录才落到浏览器名',
+        places.some((p) => p.key === 'chrome'), JSON.stringify(places));
 
     const mainSrc = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
     ok('窗口关掉了后台节流（最小化后定时器照跑）',

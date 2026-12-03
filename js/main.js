@@ -1512,9 +1512,9 @@ function showSystemNotice(ev, escalated) {
         body = `已经 ${dur}没碰电脑。回来先把${task}捡起来，做 5 分钟。`;
     } else {
         const where = (ev.app && window.AppRules) ? AppRules.label(ev.app) : '别的地方';
-        // 有具体站点就一起写出来。「在 Edge 待了 6 分钟」和
-        // 「在 Edge · bilibili.com 待了 6 分钟」是两种说服力
-        const at = ev.site ? `${where} · ${ev.site}` : where;
+        // 有站名就只说站名。「去了 B站」是用户关心的，
+        // 「去了 Chrome · B站」里的 Chrome 不提供任何信息
+        const at = ev.site || where;
         body = `在 ${at} 待了 ${dur}。回到${task}，先做 5 分钟就好。`;
     }
 
@@ -2247,7 +2247,7 @@ function showComeback(ev) {
         ? `你离开电脑 ${mins} 分钟。回来了，先把 ${escapeHTML(task)} 捡起来，做 5 分钟。`
         : (() => {
             const where = (ev.app && window.AppRules) ? AppRules.label(ev.app) : '别的地方';
-            const at = ev.site ? `${where} · ${ev.site}` : where;
+            const at = ev.site || where;
             return `刚才在 <b>${escapeHTML(at)}</b> 待了 ${mins} 分钟。`
                 + `回到 ${escapeHTML(task)}，先做 5 分钟就好。`;
         })();

@@ -125,6 +125,134 @@
         netease: '网易云音乐', notepad: '记事本',
     };
 
+    // -----------------------------------------------------------------------
+    // 「在哪」的名字
+    //
+    // 分心记录里写「切到 Chrome（15 秒）」，用户看了还得自己想「我刚才在哪个网站」——
+    // 那正是这条记录该替他记住的事。既然窗口标题里写着站名、扩展报着域名，
+    // 就不该只停在进程名这一层。
+    //
+    // 两张表分开写，不是懒：
+    //   TITLE_FUN 是用来判断「算不算分心」的，宁可宽（「直播」「游戏」这种词也算）；
+    //   SITE_TITLE 是用来起名字的，必须窄——把「直播」当年站名，
+    //   记录就会写成「在 Chrome 看 直播」，比不写还糟。
+    // -----------------------------------------------------------------------
+
+    /** 域名 → 站名。查不到返回空串，由调用方决定退回域名还是不用 */
+    const HOST_NAMES = {
+        'bilibili.com': 'B站', 'b23.tv': 'B站', 'bili2233.cn': 'B站',
+        'douyin.com': '抖音', 'kuaishou.com': '快手',
+        'youtube.com': 'YouTube', 'youtu.be': 'YouTube',
+        'iqiyi.com': '爱奇艺', 'youku.com': '优酷',
+        'v.qq.com': '腾讯视频', 'mgtv.com': '芒果TV',
+        'weibo.com': '微博', 'weibo.cn': '微博',
+        'xiaohongshu.com': '小红书', 'xhslink.com': '小红书',
+        'zhihu.com': '知乎', 'tieba.baidu.com': '贴吧', 'douban.com': '豆瓣',
+        'douyu.com': '斗鱼', 'huya.com': '虎牙', 'twitch.tv': 'Twitch',
+        'netflix.com': 'Netflix', 'disneyplus.com': 'Disney+',
+        'steamcommunity.com': 'Steam', 'store.steampowered.com': 'Steam',
+        'github.com': 'GitHub', 'gitee.com': 'Gitee',
+        'stackoverflow.com': 'Stack Overflow',
+        'chatgpt.com': 'ChatGPT', 'claude.ai': 'Claude',
+        'music.163.com': '网易云音乐', 'qq.com': '腾讯网',
+        'mp.weixin.qq.com': '微信公众号',
+        'mooc1.chaoxing.com': '学习通', 'icourse163.org': '中国大学MOOC',
+        'cnki.net': '知网', 'wanfangdata.com.cn': '万方', 'cqvip.com': '维普',
+        'coursera.org': 'Coursera', 'wikipedia.org': '维基百科',
+    };
+
+    /** 窗口标题里的站名特征 → 显示名。比 TITLE_FUN 窄，只放能当名字的词 */
+    const SITE_TITLE = [
+        [['bilibili', '哔哩哔哩', 'b站'], 'B站'],
+        [['douyin', '抖音'], '抖音'],
+        [['kuaishou', '快手'], '快手'],
+        [['youtube'], 'YouTube'],
+        [['iqiyi', '爱奇艺'], '爱奇艺'],
+        [['youku', '优酷'], '优酷'],
+        [['腾讯视频'], '腾讯视频'],
+        [['芒果tv'], '芒果TV'],
+        [['weibo', '微博'], '微博'],
+        [['xiaohongshu', '小红书'], '小红书'],
+        [['zhihu', '知乎'], '知乎'],
+        [['tieba', '贴吧'], '贴吧'],
+        [['douban', '豆瓣'], '豆瓣'],
+        [['douyu', '斗鱼'], '斗鱼'],
+        [['huya', '虎牙'], '虎牙'],
+        [['twitch'], 'Twitch'],
+        [['netflix'], 'Netflix'],
+        [['steam'], 'Steam'],
+        [['github'], 'GitHub'],
+        [['gitee'], 'Gitee'],
+        [['stack overflow'], 'Stack Overflow'],
+        [['知网', 'cnki'], '知网'],
+        [['学习通', '超星'], '学习通'],
+        [['中国大学mooc', 'icourse'], '中国大学MOOC'],
+        [['chatgpt'], 'ChatGPT'],
+        [['kimi'], 'Kimi'],
+        [['claude'], 'Claude'],
+    ];
+
+    // 浏览器挂在自己标题后面的程序名。不清掉，记录就成了
+    // 「在 Chrome 看 某某视频 - Google Chrome」，一半是废话
+    const BROWSER_SUFFIX = /\s*[-–—|]\s*(google chrome|microsoft[®\s]*edge|mozilla firefox|360安全浏览器|360极速浏览器|qq浏览器|搜狗高速浏览器|brave|vivaldi|opera|chromium)\s*$/i;
+
+    // 浏览器自己填的占位标题，不含任何信息
+    const JUNK_TITLE = /^(新标签页|新建标签页|无标题|new tab|newtab|about:blank|untitled|loading)/i;
+
+    /**
+     * 域名换成站名。
+     *
+     * @param {string} host 形如 `space.bilibili.com`
+     * @returns {string} 认得出返回「B站」这类名字，认不出返回 ''
+     */
+    function siteName(host) {
+        const h = String(host || '').toLowerCase().trim().replace(/^www\./, '');
+        if (!h) return '';
+        if (HOST_NAMES[h]) return HOST_NAMES[h];
+        // 子域名归主站：space.bilibili.com → B站。
+        // 按 key 长度从长到短试，否则 news.qq.com 会先被 qq.com 抢走
+        const keys = Object.keys(HOST_NAMES).sort((a, b) => b.length - a.length);
+        for (let i = 0; i < keys.length; i++) {
+            if (h.length > keys[i].length && h.endsWith('.' + keys[i])) return HOST_NAMES[keys[i]];
+        }
+        return '';
+    }
+
+    /**
+     * 从窗口标题里认站名。
+     *
+     * @param {string} title 形如 `【某某】 - 哔哩哔哩 - Google Chrome`
+     * @returns {string} 认得出返回站名，认不出返回 ''
+     */
+    function siteTitle(title) {
+        const t = String(title || '').toLowerCase();
+        if (!t) return '';
+        for (let i = 0; i < SITE_TITLE.length; i++) {
+            const keys = SITE_TITLE[i][0];
+            for (let j = 0; j < keys.length; j++) {
+                if (t.indexOf(keys[j]) >= 0) return SITE_TITLE[i][1];
+            }
+        }
+        return '';
+    }
+
+    /**
+     * 窗口标题清理成「这一页叫什么」。站名认不出时用。
+     *
+     * @param {string} title
+     * @returns {string} 占位标题（新标签页之类）返回 ''，因为那不算一页
+     */
+    function pageTitle(title) {
+        let t = String(title || '').trim();
+        if (!t) return '';
+        t = t.replace(BROWSER_SUFFIX, '')
+            .replace(/\s+[-–—]\s+\d+\s+tabs?$/i, '')
+            .replace(/\s+(and|和)\s+\d+\s+more\s+pages?$/i, '')
+            .trim();
+        if (!t || JUNK_TITLE.test(t)) return '';
+        return t;
+    }
+
     function norm(s) {
         return String(s || '').toLowerCase().replace(/\.exe$/, '').trim();
     }
@@ -241,6 +369,7 @@
 
     return {
         categorize, label, isBrowser, metaVerdict, CATEGORY_NAMES,
+        siteName, siteTitle, pageTitle,
         FUN_APPS, SOCIAL_APPS, STUDY_APPS, BROWSERS,
         META_FUN, META_SOCIAL, META_STUDY,
     };
