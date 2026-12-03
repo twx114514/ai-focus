@@ -1244,6 +1244,7 @@ function tickFocus() {
 function finishPomodoro(aborted) {
     if (!isFocusing) return;
 
+    clearPauseAlert();          // 这一场结束了，暂停提醒不该留到下一场
     clearInterval(focusState.timer);
     focusState.timer = null;
     isFocusing = false;
@@ -1682,10 +1683,13 @@ function pausePomodoro() {
     setStatus('已暂停', '#8a8578');
     document.body.classList.add('is-paused');
     updatePauseBtn();
+    // 停太久要提醒：暂停没有终点，一场停到晚上也不会自己结束
+    armPauseAlert();
 }
 
 function resumePomodoro() {
     if (!isFocusing || !focusState.paused) return;
+    clearPauseAlert();          // 人回来了，把提醒和计时一起撤掉
     focusState.deadline = Date.now() + focusState.remainMs;
     focusState.paused = false;
     focusState.pausedAt = 0;
@@ -1699,6 +1703,83 @@ function resumePomodoro() {
     document.body.classList.remove('is-paused');
     updatePauseBtn();
     tickFocus();
+}
+
+// ---------------------------------------------------------------------------
+// 暂停超时提醒
+//
+// 暂停是为了「去接个电话」这类正常离开，但它没有终点：一暂停就是一个下午，
+// 回来接着跑，实际这一天什么都没记。所以给一道可关的闸——超过 N 分钟提醒一次，
+// 而且只提醒一次（催第二遍就变成唠叨）。阈值 0 表示不提醒。
+//
+// 用独立 interval，不挂在 tickFocus 上：暂停时 tickFocus 第一行就 return，
+// 把「暂停中也要走」的逻辑塞进一个专门用来冻结画面的函数里，下一个读的人
+// 一定会以为那是 bug。
+// ---------------------------------------------------------------------------
+let pauseAlertTimer = null;
+let pauseAlertFired = false;
+
+function clearPauseAlert() {
+    if (pauseAlertTimer) {
+        clearInterval(pauseAlertTimer);
+        pauseAlertTimer = null;
+    }
+    pauseAlertFired = false;
+    const bar = document.getElementById('pause-alert-bar');
+    if (bar) bar.remove();
+}
+
+function armPauseAlert() {
+    clearPauseAlert();
+    const min = Number(Store.settings.pauseAlertMin);
+    if (!(min > 0)) return;   // 0 / 非数字 = 不提醒
+
+    // 5 秒一查而不是一次性 setTimeout：系统待机时定时器会被冻住，
+    // 唤醒后一次性定时器可能已经过期、也可能被推迟到很久以后。
+    // 按 Date.now() 差值判断，休眠多久都算得对
+    pauseAlertTimer = setInterval(() => {
+        if (!isFocusing || !focusState.paused) { clearPauseAlert(); return; }
+        if (pauseAlertFired) return;
+        const pausedMs = Date.now() - (focusState.pausedAt || 0);
+        if (pausedMs < min * 60000) return;
+        pauseAlertFired = true;
+        showPauseAlert(Math.round(pausedMs / 60000), min);
+    }, 5000);
+}
+
+function showPauseAlert(mins, limit) {
+    // 系统通知：人不在屏幕前时，这是唯一一定看得见的通道。
+    // silent 是有意的——这一条不是警报，是「你还开着这场」的事实
+    if (Store.settings.notifyDesktop !== false && 'Notification' in window) {
+        try {
+            const n = new Notification(T('这一场还停着'), {
+                body: T('已经暂停 {n} 分钟（超过你设的 {limit} 分钟）。继续，或者结束这一场。',
+                    { n: mins, limit }),
+                silent: true,
+                tag: 'pause-too-long',
+                icon: 'build/icon.png',
+            });
+            n.onclick = () => {
+                if (window.host && window.host.focusWindow) window.host.focusWindow().catch(() => { });
+                try { n.close(); } catch (e) { }
+            };
+        } catch (e) { /* 勿扰模式 / 组策略禁了，静默跳过 */ }
+    }
+
+    // 应用内横幅：不自动消失。
+    // 这条提醒的动作是二选一，自动消失等于把选项一起收走
+    const old = document.getElementById('pause-alert-bar');
+    if (old) old.remove();
+
+    const bar = document.createElement('div');
+    bar.id = 'pause-alert-bar';
+    bar.className = 'pause-alert-bar';
+    bar.innerHTML = `<span class="pause-alert-text">${
+        T('已经暂停 {n} 分钟', { n: `<b>${mins}</b>` })
+    }</span>`
+        + `<button type="button" class="mini-btn" onclick="resumePomodoro()">${T('继续')}</button>`
+        + `<button type="button" class="mini-btn" onclick="finishPomodoro(true)">${T('结束这一场')}</button>`;
+    document.body.appendChild(bar);
 }
 
 function updatePauseBtn() {
@@ -6998,6 +7079,11 @@ function saveSettings() {
     s.longBreakEvery = within('set-longevery', s.longBreakEvery, 2, 8, '长休息间隔要填 2 到 8 个专注');
     s.sedentaryMin = within('set-sedentary-min', s.sedentaryMin, 20, 180, '久坐提醒间隔要填 20 到 180 分钟');
 
+    // 暂停超时提醒。0 是合法值（不提醒），所以下限从 0 起，不能套「必须大于 0」
+    const prevPauseAlert = s.pauseAlertMin == null ? 10 : s.pauseAlertMin;
+    s.pauseAlertMin = within('set-pause-alert', prevPauseAlert, 0, 120,
+        '暂停提醒要填 0 到 120 分钟（0 表示不提醒）');
+
     // 长休息比短休息短是没有意义的组合。但这是两项之间的关系，
     // 退回哪一项都像在替用户做主，所以只提示一句，值照存
     if (s.longBreakMin < s.breakMin) {
@@ -7057,6 +7143,14 @@ function saveSettings() {
     }
 
     Store.save();
+
+    // 正在暂停时改了阈值：按新值重算，别等下一次暂停才生效。
+    // 只在真的变了才重挂——不然改任何一项设置都会把已经弹出的暂停横幅
+    // 清掉、把「只提醒一次」的标记一起重置，变成每改一次设置就催一遍
+    if (isFocusing && focusState.paused && s.pauseAlertMin !== prevPauseAlert) {
+        armPauseAlert();
+    }
+
     resetSitTimer();
     applyTheme();
     renderAll();                             // Charts.renderAll 在 renderAll 里已经调了
@@ -7137,6 +7231,7 @@ function syncSettingsUI() {
     set('set-longevery', s.longBreakEvery);
     set('set-lang', (window.I18N ? I18N.current() : (s.lang || 'zh-CN')));
     set('set-sedentary-min', s.sedentaryMin);
+    set('set-pause-alert', s.pauseAlertMin == null ? 10 : s.pauseAlertMin);
     check('set-sedentary', s.sedentaryWarn !== false);
     set('set-light', s.lightDistractSec);
     set('set-heavy', s.heavyDistractSec);

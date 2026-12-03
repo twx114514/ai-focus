@@ -586,8 +586,26 @@
         });
     }
 
+    /**
+     * 最近一条前台样本（进程名 + 窗口标题），只读。
+     *
+     * 给「连续刷」提醒用：那条提醒是扩展延迟送达的，送到时人可能已经切走。
+     * 判断「现在还在不在那个站」不能只信网页心跳——心跳 30 秒一条，而且
+     * 切标签那一下 service worker 可能正睡着、报不出来。窗口标题 2 秒一采，
+     * 是这一层里最新鲜的证据。
+     *
+     * 没在专注时采样是停的，这里返回 null。调用方必须按「不知道」处理，
+     * 不能当「不在那儿」——那会把正常该弹的提醒也吞掉。
+     */
+    function lastForeground() {
+        const fg = latestFg();
+        // 空样本（没在专注、或采样被拦）返回 null，
+        // 让调用方按「不知道」处理，而不是按「不在」
+        return (fg && (fg.app || fg.title)) ? fg : null;
+    }
+
     global.Monitor = {
-        start, stop, manual, suspend, setPaperMode, resetAppUse,
+        start, stop, manual, suspend, setPaperMode, resetAppUse, lastForeground,
         classify, policy, awayThreshold, escalateSec, describe,
         // 下划线开头 = 内部接口。验证脚本要按固定节奏驱动判定，
         // 页面代码不应该调它（正常路径靠 start 里的定时器）

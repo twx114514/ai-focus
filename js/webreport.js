@@ -84,19 +84,37 @@
 
         // 提醒一次就够，不要每次 alarm 都弹。
         //
-        // 但要过两道闸，否则就会变成「我在查单词，它弹窗说我刷了 15 分钟」：
+        // 但要过三道闸，否则就会变成「我在查单词，它弹窗说我刷了 15 分钟」：
         //
         // ① 只在专注期间弹。不在专注时用户没请你管他刷多久——一个常驻
         //    后台的程序突然评价你怎么用电脑，是越界，不是贴心。
-        // ② 弹之前看一眼「现在还在不在那个站」。扩展的报告可能延迟到达，
-        //    人已经切走了才弹出来，这条提醒的时机已经错了，再弹就是打扰。
-        //    数据照记，只是不出声。
+        // ② 窗口标题里得真能看到那个站。这是三道闸里最新鲜的证据：
+        //    前台采样 2 秒一次，而心跳 30 秒一条、扩展的 service worker
+        //    睡着时还会漏报。标题明确写着「必应词典」，就说明人不在 B 站。
+        // ③ 心跳也不能说他在别处。
+        //
+        // ②③ 都只拦「明确不是」，判断不出来就照旧弹——宁可偶尔多一句，
+        // 也不能把真该提醒的时候吞掉。
         const hostKey = (h) => String(h || '').toLowerCase().replace(/^www\./, '');
-        const here = latest();
-        const stillThere = !here || !here.host || hostKey(here.host) === hostKey(host);
-        const focusing = (typeof isFocusing !== 'undefined') && isFocusing;
+        // 暂停也算「不在这一场里」：用户按下暂停就是宣告这段时间不算，
+        // 那段时间他刷什么都没理由再弹一句。分心判定那边早就停了，
+        // 这条提醒走的是另一条路，得单独挡
+        const paused = (typeof focusState !== 'undefined' && focusState && focusState.paused);
+        const focusing = (typeof isFocusing !== 'undefined') && isFocusing && !paused;
 
-        if (focusing && stillThere && typeof showModal === 'function') {
+        const fg = (window.Monitor && typeof Monitor.lastForeground === 'function')
+            ? Monitor.lastForeground() : null;
+        const inTitle = (window.AppRules && typeof AppRules.titleMentionsSite === 'function')
+            ? AppRules.titleMentionsSite(fg && fg.title, host) : null;
+
+        // 用 presenceNow 而不是 latest()：latest() 在没有心跳时会退回
+        // 「最近结算的停留记录」，而那条记录正是切走时才写的，
+        // 拿它问「现在还在吗」，答案永远是「还在」
+        const here = (window.WebSentinel && typeof WebSentinel.presenceNow === 'function')
+            ? WebSentinel.presenceNow() : null;
+        const sameHost = (here && here.host) ? hostKey(here.host) === hostKey(host) : null;
+
+        if (focusing && inTitle !== false && sameHost !== false && typeof showModal === 'function') {
             showModal('已经刷了 ' + mins + ' 分钟',
                 '<p>你在 <b>' + esc(host) + '</b> 连续待了 ' + mins + ' 分钟。</p>'
                 + '<p style="margin-top:10px;color:var(--ink-2);">'
@@ -201,6 +219,21 @@
         return null;
     }
 
+    /**
+     * 此刻的页面心跳，只看心跳本身，不看历史记录。
+     *
+     * 和 latest() 只差一处，但那一处很要命：latest() 在没有心跳时会退到
+     * 「最近结算的那条停留记录」——而那条记录恰恰是**切走的那一刻**才写的。
+     * 拿它判断「现在还在不在那个站」，答案永远是「还在」，于是
+     * 「连续刷」提醒就在用户已经切去查单词之后照样弹出来。
+     *
+     * @returns {object|null} 心跳过期或压根没有 → null（表示「不知道」）
+     */
+    function presenceNow(nowMs) {
+        const now = Number(nowMs) || Date.now();
+        return (presence && now - presence.at <= PRESENCE_TTL) ? presence : null;
+    }
+
     function setPresence(p) {
         if (!p || !p.host) { presence = null; return; }
         presence = {
@@ -295,5 +328,5 @@
 
     document.addEventListener('DOMContentLoaded', init);
 
-    window.WebSentinel = { renderAll, latest, setPresence };
+    window.WebSentinel = { renderAll, latest, presenceNow, setPresence };
 })();

@@ -999,4 +999,13 @@ window.I18N_EN = {
     "填 5–120 之间的整数": "Enter a whole number from 5 to 120",
     "或者自己写一句（最多 12 字）": "Or write your own (max 12 characters)",
     "记下": "Save",
+
+    // 暂停超时提醒
+    "暂停超过多久提醒我（分钟，0 表示不提醒）": "Remind me when paused longer than (minutes; 0 = off)",
+    "暂停提醒要填 0 到 120 分钟（0 表示不提醒）": "Pause reminder must be 0 to 120 minutes (0 = off)",
+    "这一场还停着": "This session is still paused",
+    "已经暂停 {n} 分钟": "Paused for {n} minutes",
+    "已经暂停 {n} 分钟（超过你设的 {limit} 分钟）。继续，或者结束这一场。":
+        "Paused for {n} minutes, past the {limit} you set. Resume, or end this session.",
+    "结束这一场": "End this session",
 };

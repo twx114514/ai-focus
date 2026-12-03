@@ -126,6 +126,18 @@ ok('对不上就当没有心跳（查单词被误判就是这个原因）',
     wm('哔哩哔哩 - 一个视频', 'abandon - 必应词典 - Google Chrome') === false);
 ok('缺一边就不拦，沿用旧行为', wm('', '任意标题') === true && wm('任意标题', '') === true);
 
+// --- 窗口标题里「有没有这个站」：连续刷提醒的最后一道闸 ---
+// 用户在专注中查单词，被弹了一句「你在 B站 连续待了 15 分钟」。
+// 窗口标题 2 秒一采，是这一层最新鲜的证据，比 30 秒一条的心跳更可信。
+const tm = (title, host) => A.titleMentionsSite(title, host);
+ok('B站窗口标题里认得出 B站', tm('【某某】 - 哔哩哔哩 - Google Chrome', 'bilibili.com') === true);
+ok('查词典的标题里没有 B站 → 明确 false', tm('abandon - 必应词典 - Google Chrome', 'bilibili.com') === false);
+ok('标题认出了别的站也算明确 false', tm('如何看待 xxx - 知乎', 'bilibili.com') === false);
+ok('标题带域名也算（bilibili 这种写法）', tm('bilibili 首页 - Google Chrome', 'bilibili.com') === true);
+ok('没标题就是不知道，返回 null（不能当「不在」）', tm('', 'bilibili.com') === null);
+ok('前台是 Word 文档 → 明确不在浏览器里', tm('实验报告.docx - Word', 'bilibili.com') === false);
+ok('短域名首段不参与比对（qq 会撞得离谱）', tm('随便一个标题', 'qq.com') === false);
+
 console.log('\n===== 结果 =====');
 let fail = 0;
 for (const r of results) {

@@ -272,6 +272,40 @@
         return b.indexOf(a.slice(0, 10)) >= 0;
     }
 
+    /**
+     * 窗口标题里有没有这个站。
+     *
+     * 「连续刷」提醒的最后一道闸：扩展的报告是延迟送达的，送到时人可能
+     * 已经在查单词。词典页的标题里当然没有「B站」——据此就不弹。
+     *
+     * @returns {boolean|null} true 有 / false 明确没有 / null 判断不了（标题为空）
+     */
+    function titleMentionsSite(title, host) {
+        const t = String(title || '').trim();
+        if (!t) return null;           // 没标题 = 不知道，不能当「不在」
+
+        const name = siteName(host);
+
+        // 标题里认出了某个站。认出的是别的站（知乎、词典……），就说明不是它；
+        // 认出同一个站（哔哩哔哩 → B站）当然算在
+        const named = siteTitle(t);
+        if (named) return !name || named === name;
+
+        // 标题里没写成任何已知站名时，退到字面比对
+        const lower = t.toLowerCase();
+        if (name && t.indexOf(name) >= 0) return true;
+
+        const h = String(host || '').toLowerCase().trim().replace(/^www\./, '');
+        if (h && lower.indexOf(h) >= 0) return true;
+
+        // 域名首段也算——「哔哩哔哩」和「bilibili」两种写法都有人用。
+        // 短于 4 个字符的不比（qq、tim 这类会撞得离谱）
+        const head = h.split('.')[0];
+        if (head && head.length >= 4 && lower.indexOf(head) >= 0) return true;
+
+        return false;
+    }
+
     function norm(s) {
         return String(s || '').toLowerCase().replace(/\.exe$/, '').trim();
     }
@@ -388,7 +422,7 @@
 
     return {
         categorize, label, isBrowser, metaVerdict, CATEGORY_NAMES,
-        siteName, siteTitle, pageTitle, webMatchesTitle,
+        siteName, siteTitle, pageTitle, webMatchesTitle, titleMentionsSite,
         FUN_APPS, SOCIAL_APPS, STUDY_APPS, BROWSERS,
         META_FUN, META_SOCIAL, META_STUDY,
     };

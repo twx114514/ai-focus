@@ -2151,3 +2151,37 @@ button[disabled]:hover {
     border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
     color: var(--accent);
 }
+
+/* --------------------------------------------------------------------------
+   暂停太久的横幅
+   和分心回来那条（comeback-bar）不同：这条不自动消失。
+   它是二选一的动作（继续 / 结束这一场），自动消失等于把选项一起收走。
+   -------------------------------------------------------------------------- */
+.pause-alert-bar {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 82;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    max-width: 520px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: var(--card);
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.13);
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--ink-1);
+}
+
+.pause-alert-text b {
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+}
+
+.pause-alert-bar .mini-btn {
+    flex-shrink: 0;
+}

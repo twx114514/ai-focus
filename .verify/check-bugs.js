@@ -196,17 +196,52 @@ app.whenReady().then(async () => {
     await sendBinge('bilibili.com');
     const idleOpen = await modalOpen();
 
-    await js(`(function(){ isFocusing = true; WebSentinel.setPresence({ host: 'dict.cn', title: 'abandon - 必应词典', category: 'neutral' }); })()`);
+    // 心跳和窗口标题都说在词典
+    await js(`(function(){
+        isFocusing = true;
+        WebSentinel.setPresence({ host: 'dict.cn', title: 'abandon - 必应词典', category: 'neutral' });
+        Monitor._setDeps({ sample: { app: 'msedge', title: 'abandon - 必应词典 - Google Chrome', at: Date.now() } });
+    })()`);
     await sendBinge('bilibili.com');
     const movedOpen = await modalOpen();
 
-    await js(`WebSentinel.setPresence({ host: 'bilibili.com', title: 'B站', category: 'play' })`);
+    // 用户 2026-12-04 遇到的那种：心跳还停在 B站（扩展的 service worker
+    // 睡了，切标签那一下没报出来），但窗口标题已经是词典。
+    // 只看心跳会弹，所以要加窗口标题这道闸。
+    await js(`(function(){
+        WebSentinel.setPresence({ host: 'bilibili.com', title: 'B站', category: 'play' });
+        Monitor._setDeps({ sample: { app: 'msedge', title: 'abandon - 必应词典 - Google Chrome', at: Date.now() } });
+    })()`);
+    await sendBinge('bilibili.com');
+    const laggedOpen = await modalOpen();
+
+    // 真的还在 B站：心跳和窗口标题两条都对得上
+    await js(`(function(){
+        WebSentinel.setPresence({ host: 'bilibili.com', title: 'B站', category: 'play' });
+        Monitor._setDeps({ sample: { app: 'msedge', title: '【某某】 - 哔哩哔哩 - Google Chrome', at: Date.now() } });
+    })()`);
     await sendBinge('bilibili.com');
     const hereOpen = await modalOpen();
 
-    await js(`(function(){ isFocusing = false; closeModal(); WebSentinel.setPresence(null); })()`);
+    // 暂停了：这段时间不算，刷什么都不弹
+    await js(`(function(){
+        isFocusing = true; focusState.paused = true;
+        closeModal();   // 上一条场景弹的窗还开着，不关掉就分不清是谁弹的
+        WebSentinel.setPresence({ host: 'bilibili.com', title: 'B站', category: 'play' });
+        Monitor._setDeps({ sample: { app: 'msedge', title: '【某某】 - 哔哩哔哩 - Google Chrome', at: Date.now() } });
+    })()`);
+    await sendBinge('bilibili.com');
+    const pausedOpen = await modalOpen();
+    ok('暂停期间不弹「已经刷了」', pausedOpen !== 'flex', pausedOpen);
+
+    await js(`(function(){
+        isFocusing = false; focusState.paused = false; closeModal(); WebSentinel.setPresence(null);
+        Monitor._setDeps({ sample: null });
+    })()`);
     ok('不在专注时不弹「已经刷了」', idleOpen !== 'flex', idleOpen);
     ok('人已经切走了，那条迟到的提醒就不弹了', movedOpen !== 'flex', movedOpen);
+    ok('心跳滞后、窗口已经切到词典 → 不弹（查词被提醒就是这个）',
+        laggedOpen !== 'flex', laggedOpen);
     ok('还在那个站时才弹', hereOpen === 'flex', hereOpen);
 
     // ---------------------------------------------------------------------
