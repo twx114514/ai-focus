@@ -480,6 +480,18 @@
                 } else if (window.AppRules && AppRules.siteTitle) {
                     site = AppRules.siteTitle(title);
                 }
+
+                // 认出站名之后统一兜底一次。
+                //
+                // 走到这里 category 还是 browser，说明前面两路都没定下来：
+                // 心跳说「中性」，或者根本没心跳、标题里也没 TITLE_FUN 关键词。
+                // 但站名认出来了——「B站」三个字就是娱乐，没有第二种解释。
+                // 不兜这一层，用户看到的就是「明明在看 B 站，分心次数不涨」，
+                // 而换个浏览器、心跳碰巧对上，又开始记——同一个行为两种结果
+                if (category === 'browser' && site && window.AppRules && AppRules.siteCategory) {
+                    const sc = AppRules.siteCategory(site);
+                    if (sc) category = sc;
+                }
             }
 
             const cfg = Store.settings;
@@ -542,11 +554,15 @@
             }
 
             // 已经记过：刷新时长，到点了升重度
-            if (pol.counted && state.segEventId) {
+            if (state.segEventId) {
+                // 时长对所有已记录的段都要刷新。原来只在 counted 时刷，
+                // 于是「学习」和「浏览器」两类永远停在第一次记下的秒数——
+                // 用户看了一小时资料，记录里还是 60 秒。那不是分心次数的问题，
+                // 是时长本身写错了
                 if (Store.touchDistraction) Store.touchDistraction(state.segEventId, dur);
 
                 // 人一直没回来 → 等到重度线再喊一次。只喊一次，不能每 5 秒喊一次
-                if (!state.segEscalated && dur >= escalateSec(cfg)) {
+                if (pol.counted && !state.segEscalated && dur >= escalateSec(cfg)) {
                     state.segEscalated = true;
                     const ev = Store.escalateDistraction
                         ? Store.escalateDistraction(state.segEventId, dur)

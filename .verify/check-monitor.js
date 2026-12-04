@@ -287,6 +287,48 @@ app.whenReady().then(async () => {
     ok('小窗飘在视频中心 → 仍然算在看（别把整场分心抹掉）',
         floating.length === 1, JSON.stringify(floating));
 
+    // 21c. 标题认出站名 → 就该定分类（2026-12-04 用户报「有时看 B 站不记录」）
+    //
+    // 原来只在心跳活着时才按站点定分类；心跳一丢就退回标题，而标题那一路
+    // 只写 site、不改 category。于是「认出是 B 站」和「算不算娱乐」是两件事，
+    // 长尾标题落在 browser（中性、不计数），用户看到的就是「不记录」
+    const kimi = await run({
+        app: 'chrome', title: 'Kimi - 你的智能助手 - Google Chrome',
+        light: 5, heavy: 5, wait: 6000,
+    });
+    ok('标题认出站名就定分类（Kimi → 学习，不再落成中性浏览器）',
+        kimi.length === 1 && kimi[0].kind === 'study', JSON.stringify(kimi));
+
+    // 21d. 学习 / 浏览器类的时长也要跟着涨
+    // 原来 touchDistraction 只在 counted 时调，这两类永远停在第一次记下的秒数
+    const studyGrow = await js(`(async function(){
+        Store.data.distractions.length = 0;
+        Store.settings.lightDistractSec = 5;
+        Store.settings.heavyDistractSec = 5;
+        Monitor.stop();
+        Monitor._setDeps({
+            idle: function(){ return 1; },
+            sample: { app: 'chrome', title: 'Kimi - 你的智能助手 - Google Chrome', at: Date.now() },
+            web: function(){ return null; },
+        });
+        Monitor.setPaperMode(false);
+        Monitor.start('sess-sg', { onEvent: function(){}, manual: true });
+
+        await Monitor._tick();
+        await new Promise(function(r){ setTimeout(r, 6000); });
+        await Monitor._tick();
+        const first = Store.data.distractions[0] ? Store.data.distractions[0].seconds : -1;
+
+        await new Promise(function(r){ setTimeout(r, 6000); });
+        await Monitor._tick();
+        const after = Store.data.distractions[0] ? Store.data.distractions[0].seconds : -1;
+
+        Monitor.stop();
+        return { first: first, after: after, n: Store.data.distractions.length };
+    })()`);
+    ok('学习类记录的时长会跟着涨（原来停在第一次记下的秒数）',
+        studyGrow.n === 1 && studyGrow.after > studyGrow.first, JSON.stringify(studyGrow));
+
     // 21. 换程序重新计时
     const two = await js(`(async function(){
         Store.data.distractions.length = 0;

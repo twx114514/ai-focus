@@ -135,6 +135,9 @@ ok('开始入定时才开网页采集', /syncWebWatch\(true\)/.test(appSrc));
 ok('暂停 / 结束时关掉网页采集', /syncWebWatch\(false\)/.test(appSrc));
 ok('有分心提示音', /Sound\.alert\(\)/.test(appSrc));
 ok('提示音有独立音量', /onAlertVolumeChange/.test(appSrc));
+// 后台点 × 时要先把窗口叫到前面，否则选择框弹在后台，用户看到的是「没反应」
+ok('点 × 时先把窗口叫到前面',
+    /isMinimized\(\)\) win\.restore\(\)[\s\S]{0,200}win\.focus\(\)/.test(mainSrc));
 ok('回来条和系统通知都写具体站点', /ev\.site/.test(appSrc));
 
 const audioSrc = fs.readFileSync(path.join(ROOT, 'js', 'audio.js'), 'utf8');

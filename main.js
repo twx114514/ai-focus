@@ -1204,6 +1204,17 @@ function createWindow() {
         try {
             // 页面崩了就别指望它弹框，直接按「后台运行」处理——总比卡着关不掉好
             if (win.webContents.isDestroyed()) { win.hide(); hintTrayOnce(); return; }
+
+            // 先把窗口叫到前面，再发「要关吗」。
+            //
+            // 2026-12-04 用户报：应用在后台时从任务栏点 ×，什么都不发生，
+            // 得切到前台才看见那个选择框。原因是窗口藏在后面，框也弹在后面。
+            // 点 × 的人此刻正看着别的东西，他看不到框就会再点一次，
+            // 或者以为程序卡死了。叫到前面是让这个问题能被看见，不是抢焦点
+            if (win.isMinimized()) win.restore();
+            if (!win.isVisible()) win.show();
+            win.focus();
+
             win.webContents.send('host:ask-close');
         } catch (err) {
             win.hide();

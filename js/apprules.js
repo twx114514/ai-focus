@@ -196,6 +196,34 @@
     // 「在 Chrome 看 某某视频 - Google Chrome」，一半是废话
     const BROWSER_SUFFIX = /\s*[-–—|]\s*(google chrome|microsoft[®\s]*edge|mozilla firefox|360安全浏览器|360极速浏览器|qq浏览器|搜狗高速浏览器|brave|vivaldi|opera|chromium)\s*$/i;
 
+    /**
+     * 站名 → 用途。
+     *
+     * 为什么需要它：认出了站名却不定分类，等于白认。原来窗口标题里认出
+     * 「B站」只写了 site，category 还是 categorize() 的结论——而它只认
+     * TITLE_FUN 关键词表，长尾标题（视频名里没有「bilibili」三个字的那种）
+     * 就落在 browser（中性、60 秒、不计数）。用户看到的是
+     * 「明明在看 B 站，分心次数不涨」，而换一个浏览器、扩展心跳回来了，
+     * 又突然开始记——同一个行为两种结果，全靠心跳碰运气。
+     *
+     * 分类跟 TITLE_FUN / TITLE_STUDY 保持一致，不另立一套口径
+     */
+    const SITE_CATEGORY = {
+        'B站': 'fun', '抖音': 'fun', '快手': 'fun', 'YouTube': 'fun',
+        '爱奇艺': 'fun', '优酷': 'fun', '腾讯视频': 'fun', '芒果TV': 'fun',
+        '微博': 'fun', '小红书': 'fun', '知乎': 'fun', '贴吧': 'fun',
+        '豆瓣': 'fun', '斗鱼': 'fun', '虎牙': 'fun', 'Twitch': 'fun',
+        'Netflix': 'fun', 'Steam': 'fun',
+        'GitHub': 'study', 'Gitee': 'study', 'Stack Overflow': 'study',
+        '知网': 'study', '学习通': 'study', '中国大学MOOC': 'study',
+        'ChatGPT': 'study', 'Kimi': 'study', 'Claude': 'study',
+    };
+
+    /** 站名 → 'fun' | 'study'，认不出返回 ''（不猜） */
+    function siteCategory(name) {
+        return SITE_CATEGORY[String(name || '').trim()] || '';
+    }
+
     // 浏览器自己填的占位标题，不含任何信息
     const JUNK_TITLE = /^(新标签页|新建标签页|无标题|new tab|newtab|about:blank|untitled|loading)/i;
 
@@ -422,7 +450,7 @@
 
     return {
         categorize, label, isBrowser, metaVerdict, CATEGORY_NAMES,
-        siteName, siteTitle, pageTitle, webMatchesTitle, titleMentionsSite,
+        siteName, siteTitle, siteCategory, pageTitle, webMatchesTitle, titleMentionsSite,
         FUN_APPS, SOCIAL_APPS, STUDY_APPS, BROWSERS,
         META_FUN, META_SOCIAL, META_STUDY,
     };
