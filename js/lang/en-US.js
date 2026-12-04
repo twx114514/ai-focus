@@ -554,6 +554,20 @@ window.I18N_EN = {
     "已删除任务": "Deleted task",
     "还有 {n} 件要复习": "{n} still to review",
     "去看看": "Go see",
+    "数据一览": "At a glance",
+    "累计专注": "Total focus",
+    "完成场次": "Sessions finished",
+    "最长一场": "Longest session",
+    "解锁徽章": "Badges unlocked",
+    "{n} 分钟": "{n} min",
+    "最近两周": "Last two weeks",
+    "{n} 天有记录 · 共 {time}": "{n} days with records · {time} total",
+    "这两周还没有记录": "Nothing recorded in the last two weeks",
+    "提示音量": "Alert volume",
+    "试听": "Test",
+    "只作用于分心提示音和语音播报，不改变雨声和音乐的音量。":
+        "Affects distraction chimes and spoken alerts only, not rain or music.",
+    "音量是 0，听不到声音": "Volume is 0 — you won't hear anything",
     "按任务名匹配课表，对不上的记「未归类」":
         "Matched to your timetable by task name; unmatched counts as Unassigned",
     "还没匹配到具体课程。把课表填上，同名课程的任务会自动归过去":
@@ -614,7 +628,6 @@ window.I18N_EN = {
     "这 {n} 天没完成新任务，按全部 {all} 件算，复习过 {rev} 件": "No new tasks in {n} days; using all {all} instead, {rev} reviewed",
     "还没有完成的任务": "No completed tasks yet",
     "{n} 小时": "{n} h",
-    "{n} 分钟": "{n} min",
 
     // ---- 中断归因 ---------------------------------------------------------
     "近 14 天中断 {n} 次，最常见的是「{reason}」（{times} 次，{pct}%）。": "{n} aborts in 14 days, most often 「{reason}」 ({times} times, {pct}%).",

@@ -74,6 +74,9 @@
                 // 语音要系统里有中文语音包才响，精简版 Windows 上经常没有；
                 // 这一声是本地合成的两下短音，什么机器都能响
                 notifySound: true,
+                // 提示类声音的音量（0~1）。和 soundVolume（环境音）分开：
+                // 把雨声调小不该顺带把分心提醒也调哑
+                alertVolume: 0.7,
                 nightMode: false,       // 第 85 项
                 highContrast: false,    // 第 109 项
                 blueLightAfter: 23,     // 几点后开蓝光过滤（第 73 项）

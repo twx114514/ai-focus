@@ -120,6 +120,8 @@ function renderAll() {
     renderTaskTree();
     renderTodayPlan();
     renderGrowth();
+    renderMiniBars();
+    renderStatBoard();
     renderSetup();
     syncDistractButtons();
     // 语录本身一天固定，但它下面那行「这周几天、多少分钟」要跟着新记录变。
@@ -900,10 +902,18 @@ function speak(text) {
     // 探测过且确认没有中文语音，就别假装在说话
     if (tts.checked && !tts.available) return;
     if (!('speechSynthesis' in window)) return;
+
+    // 提示音量同时管着这一路。0 就不开口——音量拉到 0 还照说，
+    // 用户会以为滑块坏了
+    const raw = Number(Store.settings.alertVolume);
+    const vol = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0.7;
+    if (vol <= 0) return;
+
     try {
         const u = new SpeechSynthesisUtterance(text);
         u.lang = 'zh-CN';
         u.rate = 1.05;
+        u.volume = vol;
         window.speechSynthesis.speak(u);
     } catch (_) { }
 }
@@ -5247,6 +5257,85 @@ function pickDistractionWhy(id, why) {
 // ===========================================================================
 // 成长系统
 // ===========================================================================
+// 最近两周的迷你柱图。
+//
+// 等级讲「总共坐了多少」，连续讲「没断过几天」，都不回答「这两周我到底
+// 有没有在动」——一个连续 30 天的人和一个刚捡回来的人，看等级是看不出差别的。
+//
+// 十四根柱子，div 就够，不为这点东西再起一个 echarts 实例。
+function renderMiniBars() {
+    const box = document.getElementById('mini-bars');
+    if (!box) return;
+
+    const DAYS = 14;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const buckets = [];
+    for (let i = DAYS - 1; i >= 0; i--) {
+        const d = new Date(today);
+        d.setDate(d.getDate() - i);
+        buckets.push({ key: dateKeyOf(d), day: d.getDate(), min: 0 });
+    }
+    const map = new Map(buckets.map((b) => [b.key, b]));
+
+    Store.data.sessions.forEach((s) => {
+        const k = s.day || (s.startedAt ? Store.dayKey(s.startedAt) : '');
+        const b = map.get(k);
+        if (b) b.min += (s.minutes || 0);
+    });
+
+    // 高度按「这两周里最高的那天」算，但下限按 30 分钟：
+    // 全部都是 5 分钟的小打小闹时，5 分钟那根也不该顶满格
+    const peak = Math.max(30, ...buckets.map((b) => b.min));
+    const total = buckets.reduce((a, b) => a + b.min, 0);
+    const active = buckets.filter((b) => b.min > 0).length;
+
+    box.innerHTML = buckets.map((b, i) => {
+        const h = b.min > 0 ? Math.max(4, Math.round((b.min / peak) * 44)) : 2;
+        const isToday = i === buckets.length - 1;
+        const cls = 'mini-bar' + (isToday ? ' is-today' : '') + (b.min > 0 ? ' has-data' : '');
+        return `<div class="${cls}" title="${b.key} · ${b.min} 分钟">
+            <i style="height:${h}px"></i>
+            <em>${b.day}</em>
+        </div>`;
+    }).join('');
+
+    const sum = document.getElementById('mini-bars-sum');
+    if (sum) {
+        sum.textContent = total
+            ? T('{n} 天有记录 · 共 {time}', { n: active, time: fmtMinutes(total) })
+            : T('这两周还没有记录');
+    }
+}
+
+/**
+ * 「数据一览」四个数。
+ *
+ * 等级讲现在、连续讲没断过、两周柱图讲最近，缺一个「总共攒下了什么」。
+ * 这四个数都是现成的，不需要额外记任何东西。
+ */
+function renderStatBoard() {
+    const set = (id, v) => {
+        const e = document.getElementById(id);
+        if (e) e.textContent = v;
+    };
+
+    const list = Store.data.sessions || [];
+    const total = list.reduce((a, s) => a + (s.minutes || 0), 0);
+    // 完成场次只数「真的坐下来了」的：中断的那场不计
+    const done = list.filter((s) => !s.aborted && (s.minutes || 0) > 0);
+    const longest = done.reduce((a, s) => Math.max(a, s.minutes || 0), 0);
+
+    const cat = Store.badgeCatalog ? Store.badgeCatalog() : [];
+    const owned = cat.filter((b) => (Store.data.badges || []).includes(b.id)).length;
+
+    set('stat-total', total ? fmtMinutes(total) : '—');
+    set('stat-count', done.length ? String(done.length) : '—');
+    set('stat-longest', longest ? T('{n} 分钟', { n: longest }) : '—');
+    set('stat-badges', cat.length ? `${owned} / ${cat.length}` : '—');
+}
+
 function renderGrowth() {
     const lv = Store.level();
     const streak = Store.data.streak;
@@ -6404,6 +6493,13 @@ function toggleMusic() {
 
 /** 音律区的显隐：只有选「本地音频」才露出选文件和播放方式 */
 function syncSoundControls() {
+    // 提示音量和环境音量是两条线，这里只同步提示那条。
+    // 老存档里没有这个字段，NaN 会把人变成静音，所以兜一个 0.7
+    if (window.Sound) {
+        const av = Number(Store.settings.alertVolume);
+        Sound.alertVolume = Number.isFinite(av) ? Math.max(0, Math.min(1, av)) : 0.7;
+    }
+
     const mode = Store.settings.soundMode || 'none';
     const isLocal = mode === 'local';
     const label = document.getElementById('upload-label');
@@ -7246,6 +7342,53 @@ function noteSettingsSaved(msg, bad) {
     }, 4000);
 }
 
+// ---------------------------------------------------------------------------
+// 提示音量
+//
+// 分心那声「叮」原来是写死的 0.9，语音播报完全没有音量控制。
+// 用户的要求是「可以调整是否开启语音提示和改变提示音量」——
+// 开关早就有（语音播报那一项），音量一直没有入口。
+//
+// 和环境音分开是刻意的：雨声是你主动放着陪自己的，提示音是插进来的。
+// 共用一个滑块的话，把雨声调小会顺带把提醒也调哑，人只会以为提醒坏了。
+// ---------------------------------------------------------------------------
+let alertVolTimer = 0;
+
+function onAlertVolumeChange(el) {
+    const v = Math.max(0, Math.min(100, Math.round(Number(el && el.value) || 0)));
+    Store.settings.alertVolume = v / 100;
+    Store.save();
+
+    const box = document.getElementById('set-alert-vol-val');
+    if (box) box.textContent = String(v);
+
+    if (window.Sound) Sound.alertVolume = v / 100;
+
+    // 拖的时候不响：滑块一步 5%，拖一次会经过十几个值，
+    // 每个都叮一下就成了噪音。停手 260ms 再试听
+    clearTimeout(alertVolTimer);
+    alertVolTimer = setTimeout(() => previewAlertVolume(true), 260);
+}
+
+/**
+ * 试听。
+ *
+ * @param {boolean} [auto] 拖动滑块触发的自动试听。音量 0 时不提示——
+ *   用户正往 0 拖，每次经过都弹一句「听不到」很烦
+ */
+function previewAlertVolume(auto) {
+    if (!window.Sound) return;
+    const v = Number(Store.settings.alertVolume);
+    const vol = Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.7;
+    Sound.alertVolume = vol;
+
+    if (vol <= 0) {
+        if (!auto) toast(T('音量是 0，听不到声音'));
+        return;
+    }
+    try { Sound.alert(); } catch (e) { /* 没声卡就算了 */ }
+}
+
 function saveSettings() {
     const s = Store.settings;
     const bad = [];
@@ -7425,6 +7568,11 @@ function syncSettingsUI() {
     set('set-heavy', s.heavyDistractSec);
     syncAwayHint();
     check('set-tts', s.ttsWarn);
+    // 提示音量。老存档没有这个字段，回填成默认 70
+    const av = Number.isFinite(s.alertVolume) ? Math.round(s.alertVolume * 100) : 70;
+    set('set-alert-vol', av);
+    const avVal = document.getElementById('set-alert-vol-val');
+    if (avVal) avVal.textContent = String(av);
     // 默认开：老版本存下来的数据里没有这两个字段，用 !== false 才不会把它们判成关
     check('set-notify-desktop', s.notifyDesktop !== false);
     check('set-notify-flash', s.notifyFlash !== false);

@@ -2379,3 +2379,160 @@ button[disabled]:hover {
         box-shadow: 0 0 0 3px transparent;
     }
 }
+
+/* --------------------------------------------------------------------------
+   提示音量滑块
+   和图片压暗那个滑块同一套外观（accent-color），只是排成一行：
+   标签 / 滑块 / 数字 / 试听，四段对齐
+   -------------------------------------------------------------------------- */
+.vol-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 10px;
+}
+
+.vol-label {
+    flex-shrink: 0;
+    font-size: 13px;
+    color: var(--ink-2);
+}
+
+.vol-row input[type="range"] {
+    flex: 1;
+    min-width: 80px;
+    accent-color: var(--accent);
+}
+
+.vol-val {
+    flex-shrink: 0;
+    width: 30px;
+    text-align: right;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+}
+
+.vol-row .mini-btn {
+    flex-shrink: 0;
+    height: 26px;
+    padding: 0 10px;
+    font-size: 12px;
+}
+
+/* --------------------------------------------------------------------------
+   最近两周的迷你柱图（自我管理页右下）
+   十四根柱子，纯 div。柱高 2–36px，下面压一个日期数字。
+   -------------------------------------------------------------------------- */
+.mini-bars-wrap {
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px dashed var(--line-soft);
+}
+
+.mini-bars-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px;
+    margin-bottom: 8px;
+    font-size: 12px;
+    color: var(--ink-3);
+}
+
+.mini-bars-sum {
+    font-variant-numeric: tabular-nums;
+}
+
+.mini-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 4px;
+    height: 60px;
+}
+
+.mini-bar {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 3px;
+    height: 100%;
+}
+
+.mini-bar i {
+    display: block;
+    width: 100%;
+    max-width: 14px;
+    border-radius: 2px 2px 0 0;
+    /* 没记录的那天给一条淡底线：空着不等于没有这一天 */
+    background: var(--line-soft);
+}
+
+.mini-bar.has-data i {
+    background: color-mix(in srgb, var(--accent) 45%, var(--line-soft));
+}
+
+.mini-bar.is-today i {
+    background: var(--accent);
+}
+
+.mini-bar em {
+    font-size: 9px;
+    font-style: normal;
+    line-height: 1;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+}
+
+.mini-bar.is-today em {
+    color: var(--accent);
+}
+
+/* --------------------------------------------------------------------------
+   数据一览：四个大数字
+   等级讲「现在」，连续讲「没断过」，两周柱图讲「最近」，
+   这一排讲「总共」。四个数一行放得下，不需要任何交互。
+   -------------------------------------------------------------------------- */
+.stat-board {
+    margin-top: 18px;
+}
+
+.stat-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    margin-top: 6px;
+}
+
+.stat-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 14px 12px;
+    border-radius: 8px;
+    background: var(--card-2);
+    border: 1px solid var(--line-soft);
+    text-align: center;
+}
+
+.stat-cell b {
+    font-size: 20px;
+    line-height: 1.2;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+}
+
+.stat-cell span {
+    font-size: 12px;
+    color: var(--ink-3);
+}
+
+/* 窄窗口下四个挤成一排会看不清，退成两列 */
+@media (max-width: 720px) {
+    .stat-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}

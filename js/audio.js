@@ -26,7 +26,13 @@
         playlist: [],          // [{ url, name }]，用户导入的全部曲目
         index: 0,              // 当前播到第几首
         playMode: 'list',      // single 单曲循环 | list 列表循环 | once 顺序播完停 | shuffle 随机
-        volume: 0.6,           // 0~1
+        volume: 0.6,           // 0~1，环境音（雨声 / 本地音乐）
+        // 0~1，提示类声音：分心那声「叮」和语音播报共用。
+        //
+        // 和环境音分开是因为它们的场合相反：环境音是你主动放着陪你的，
+        // 提示音是在你没注意的时候插进来的。共用一个滑块的话，把雨声调小
+        // 会顺带把提醒也调哑，人只会以为「提醒坏了」
+        alertVolume: 0.7,
         userPaused: false,     // 用户手动按了暂停。true 时专注开始/切模式不再自动出声
         // 是否允许出声。只有入定中为 true，出定即 false。
         //
@@ -164,10 +170,17 @@
         alert() {
             const ctx = this._ctx();
             if (!ctx) return;
+
+            // 0 就是关。不建节点、不排 oscillator，省得白算一遍再乘个零
+            const vol = Number(this.alertVolume);
+            if (!(vol > 0)) return;
+
             try {
                 const now = ctx.currentTime;
                 const master = ctx.createGain();
-                master.gain.value = 0.9;
+                // 0.9 是原来的写死值，现在跟着设置走。
+                // 乘 0.9 而不是直接用 vol：顶到 1.0 时三次谐波叠上去会削波
+                master.gain.value = Math.min(1, vol * 0.9);
                 master.connect(ctx.destination);
 
                 // E6 → G6 → E6
