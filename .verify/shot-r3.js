@@ -28,7 +28,7 @@ app.whenReady().then(async () => {
         // 设置卡在「四 · 自我管理」这一页，不先切页 scrollIntoView 会扑空
         const btn = [...document.querySelectorAll('.nav-btn')].find((b) => /自我管理/.test(b.textContent));
         switchTab('tab-module5', btn);
-        const t = document.getElementById('set-tts');
+        const t = document.getElementById('row-alert-vol');
         const card = t.closest('.card');
         if (card) card.scrollIntoView({ block: 'center' });
         window.scrollBy(0, -30);

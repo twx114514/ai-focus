@@ -134,7 +134,7 @@ ok('渲染层接托盘事件', /onTrayToggle\(onHotkeyFocus\)/.test(appSrc) && /
 ok('开始入定时才开网页采集', /syncWebWatch\(true\)/.test(appSrc));
 ok('暂停 / 结束时关掉网页采集', /syncWebWatch\(false\)/.test(appSrc));
 ok('有分心提示音', /Sound\.alert\(\)/.test(appSrc));
-ok('提示音有独立开关', /notifySound/.test(appSrc));
+ok('提示音有独立音量', /onAlertVolumeChange/.test(appSrc));
 ok('回来条和系统通知都写具体站点', /ev\.site/.test(appSrc));
 
 const audioSrc = fs.readFileSync(path.join(ROOT, 'js', 'audio.js'), 'utf8');
@@ -150,11 +150,11 @@ ok('心跳挂在 alarm 上（SW 被回收也能跑）', /checkPresence\(\);/.tes
 ok('切页时立刻报一次（不用等 30 秒）', /await checkPresence\(\)\.catch/.test(extSrc));
 
 const storeSrc = fs.readFileSync(path.join(ROOT, 'js', 'store.js'), 'utf8');
-ok('设置里有 notifySound，默认开', /notifySound: true/.test(storeSrc));
+ok('设置里有三条音量，各自默认值', /soundVolume: 0\.6/.test(storeSrc) && /alertVolume: 0\.7/.test(storeSrc) && /ttsVolume: 0\.7/.test(storeSrc));
 ok('分心记录能存 site 字段', /site: String\(site/.test(storeSrc));
 
 const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-ok('设置页有「提示音」开关', /id="set-notify-sound"/.test(html));
+ok('设置页有提示音音量滑块', /id="set-alert-vol"/.test(html));
 ok('网页卡片写明只在专注期间记录', /只在专注期间记录/.test(html));
 
 log('');

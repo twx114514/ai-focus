@@ -468,12 +468,14 @@ app.whenReady().then(async () => {
     ok('页面能把「在不在入定」告诉主进程',
         wf.hasFocus && wf.hasPresence && wf.sync, JSON.stringify(wf));
 
-    // ---- 提示音开关在设置页 ----
+    // ---- 提示音音量在设置页（开关已并进滑块，0 = 关）----
     const soundUi = await js(`(function(){
-        const el = document.getElementById('set-notify-sound');
-        return { has: !!el, checked: !!(el && el.checked) };
+        const el = document.getElementById('set-alert-vol');
+        const old = document.getElementById('set-notify-sound');
+        return { has: !!el, value: el ? Number(el.value) : null, old: !!old };
     })()`);
-    ok('设置页有「提示音」开关，默认开', soundUi.has && soundUi.checked, JSON.stringify(soundUi));
+    ok('设置页有提示音音量，默认 70', soundUi.has && soundUi.value === 70, JSON.stringify(soundUi));
+    ok('旧的提示音开关已经下线', soundUi.old === false);
 
     const sit = await js(`(function(){
         const before = sitStart;

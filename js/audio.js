@@ -389,6 +389,20 @@
                 this.noiseGain.gain.setValueAtTime(0.15 * this.volume, this.ctx.currentTime + 0.3);
             }
             if (this.localAudio) this.localAudio.volume = 0.5 * this.volume;
+
+            // 从 0 拖上来要把雨声重新启动。
+            //
+            // _startNoise 里有一道 `volume <= 0 就不建节点` 的闸（省得白算
+            // 两秒噪声）。于是「先拖到 0 → 入定 → 再拖上来」这条路上，
+            // 节点从来没建过，setVolume 没有 noiseGain 可调，结果一路静音。
+            // 滑块自己看着是 60，人只会以为播放器坏了。
+            //
+            // 判据要和 setMode 一致（active + 没手动暂停），否则暂停之后
+            // 界面一刷新（切歌、改音量）就自己又响起来
+            if (this.volume > 0 && this.mode === 'rain' && !this.noiseNode
+                && this._mayPlay() && !this.userPaused) {
+                this._startNoise();
+            }
         },
 
         // -------------------------------------------------------------------

@@ -161,7 +161,9 @@ app.whenReady().then(async () => {
 
     ok('只在窗口不在前台时才发通知 / 闪任务栏',
         /if \(!document\.hasFocus\(\)\) \{[\s\S]{0,400}setFlash\(true\)/.test(renderSrc));
-    ok('语音仍然只在 heavy 播', /if \(heavy\) \{\s*if \(Store\.settings\.ttsWarn\)/.test(renderSrc));
+    ok('语音仍然只在 heavy 播', /if \(heavy\) \{[\s\S]{0,220}?speak\(/.test(renderSrc));
+    ok('语音不再先判开关（0 由 speak 自己判，两道判断容易走岔）',
+        !/Store\.settings\.ttsWarn/.test(renderSrc) && !/Store\.settings\.notifySound/.test(renderSrc));
     ok('回来条 light 也出（原来只有 heavy，等于不存在）',
         /function showComeback[\s\S]{0,300}!ev\.counted/.test(renderSrc) && !/ev\.level !== 'heavy'\) return;/.test(renderSrc));
 
@@ -180,35 +182,36 @@ app.whenReady().then(async () => {
     const ui = await js(`(function(){
         const g = (id) => document.getElementById(id);
         return {
-            sound: !!g('set-notify-sound'),
-            soundChecked: g('set-notify-sound') ? g('set-notify-sound').checked : null,
+            alertVol: !!g('set-alert-vol'),
+            ttsVol: !!g('set-tts-vol'),
             desktop: !!g('set-notify-desktop'),
             flash: !!g('set-notify-flash'),
-            tts: !!g('set-tts'),
+            oldSound: !!g('set-notify-sound'),
+            oldTts: !!g('set-tts'),
             desktopChecked: g('set-notify-desktop') ? g('set-notify-desktop').checked : null,
             flashChecked: g('set-notify-flash') ? g('set-notify-flash').checked : null,
         };
     })()`);
     ok('设置里有「系统通知」', ui.desktop === true);
     ok('设置里有「任务栏闪烁」', ui.flash === true);
-    ok('语音开关还在', ui.tts === true);
+    ok('设置里有提示音音量滑块', ui.alertVol === true);
+    ok('设置里有语音音量滑块', ui.ttsVol === true);
     ok('系统通知默认勾上', ui.desktopChecked === true);
     ok('任务栏闪烁默认勾上', ui.flashChecked === true);
-    ok('提示音默认勾上', ui.soundChecked === true);
+    ok('旧的两个声音开关已经下线（0 就是关）', ui.oldSound === false && ui.oldTts === false);
 
     ok('默认值写进 store', /notifyDesktop:\s*true/.test(storeSrc) && /notifyFlash:\s*true/.test(storeSrc));
     ok('老数据没这两字段时按开处理', /s\.notifyDesktop !== false/.test(renderSrc) && /s\.notifyFlash !== false/.test(renderSrc));
-    ok('保存时读这三个开关',
+    ok('保存时读这两个开关',
         /s\.notifyDesktop = ndEl\.checked/.test(renderSrc)
-        && /s\.notifyFlash = nfEl\.checked/.test(renderSrc)
-        && /s\.notifySound = nsEl\.checked/.test(renderSrc));
-    ok('界面文案说明了四条通道各自可关', /四条通道各自可关/.test(htmlSrc));
+        && /s\.notifyFlash = nfEl\.checked/.test(renderSrc));
+    ok('界面文案说明了「拖到 0 就是关」', /拖到 0 就是关/.test(htmlSrc));
 
     // 提示音（2026-11-25）。和语音分开的一条独立通道：
     // 语音要系统里有中文语音包，提示音是本地合成的，什么机器都能响
     ok('有独立的提示音实现', /alert\(\) \{/.test(fs.readFileSync(path.join(ROOT, 'js', 'audio.js'), 'utf8')));
-    ok('提示音在分心回调里响，且不依赖 ttsWarn', /notifySound !== false[\s\S]{0,120}Sound\.alert\(\)/.test(renderSrc));
-    ok('设置里有「提示音」', ui.sound === true);
+    ok('提示音在分心回调里响，且不依赖任何开关', /Sound\.alert\(\)/.test(renderSrc));
+    ok('提示音的音量是独立字段', /alertVolume:\s*0\.7/.test(storeSrc));
 
     // -----------------------------------------------------------------------
     log('');

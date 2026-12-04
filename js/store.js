@@ -64,19 +64,23 @@
                 aiSiteClassify: true,
                 soundPlayMode: 'list',  // single | list | once | shuffle
                 mode: 'normal',         // normal | strict | gentle（第 157、158 项）
+                // 三条音量，都是 0~1。2026-12-04 起开关全部并进滑块：
+                // 0 就是关，不再单独存 notifySound / ttsWarn 两个布尔。
+                //
+                // 为什么分三条而不是一条：三者在不同场合出声，调小一个
+                // 不该顺带把另一个调哑——雨声是主动放着陪自己的，提示音是
+                // 插进来的，语音是另一条通道（系统语音包可能压根没有）。
+                soundVolume: 0.6,       // 环境音：雨声 / 本地音乐
+                alertVolume: 0.7,       // 分心那两声短响（本地合成，不依赖语音包）
+                ttsVolume: 0.7,         // 语音播报（依赖系统中文语音包）
+                // 旧字段保留在存档里，只为迁移时有据可查；运行时不读
                 ttsWarn: true,
+                notifySound: true,
                 // 分心的另外两条提示通道（2026-11-22 加）。
                 // 语音只覆盖「戴着耳机/开着音箱」这一种情况；人正在浏览器里
                 // 刷视频时，应用内画什么他都看不见，只能靠系统通知和任务栏闪
                 notifyDesktop: true,    // Windows 通知中心
                 notifyFlash: true,      // 任务栏按钮闪烁
-                // 分心提示音（2026-11-25 加）。和语音播报分开：
-                // 语音要系统里有中文语音包才响，精简版 Windows 上经常没有；
-                // 这一声是本地合成的两下短音，什么机器都能响
-                notifySound: true,
-                // 提示类声音的音量（0~1）。和 soundVolume（环境音）分开：
-                // 把雨声调小不该顺带把分心提醒也调哑
-                alertVolume: 0.7,
                 nightMode: false,       // 第 85 项
                 highContrast: false,    // 第 109 项
                 blueLightAfter: 23,     // 几点后开蓝光过滤（第 73 项）
@@ -150,6 +154,10 @@
                 data = Object.assign(blank(), parsed);
                 data.settings = Object.assign(blank().settings, parsed.settings || {});
                 data.streak = Object.assign(blank().streak, parsed.streak || {});
+                // 两个旧开关并进音量滑块。必须在这里做完并立刻落盘：
+                // 迁移只看「旧存档里是不是 false」，而迁移后旧字段被复位成
+                // true——不写回去的话，用户下次把音量拖上来，一重启又被打回 0
+                if (migrateVolumes(data.settings, parsed.settings || {})) save();
             } catch (e) {
                 console.error('[store] 数据损坏，已重置（原数据保留在 ' + KEY + '.broken）');
                 try { localStorage.setItem(KEY + '.broken', raw); } catch (_) { }
@@ -170,6 +178,26 @@
         // 比不弹更像假的。只有这一局里新解锁的才值得说一声
         pendingBadges = [];
         return data;
+    }
+
+    // -----------------------------------------------------------------------
+    // 音量迁移（2026-12-04）
+    //
+    // 上一版是两个独立开关（notifySound 提示音、ttsWarn 语音播报）加一个
+    // 只管「叮」的 alertVolume。这一版把开关并进滑块，0 就是关。
+    //
+    // 迁移只做一件事：旧存档里显式关掉的，音量置 0。
+    // 「关掉」是不想听，不是「音量很小」——给他留 30% 等于把他关掉的又打开。
+    // -----------------------------------------------------------------------
+    function migrateVolumes(s, old) {
+        let changed = false;
+        if (old.notifySound === false) { s.alertVolume = 0; changed = true; }
+        if (old.ttsWarn === false) { s.ttsVolume = 0; changed = true; }
+        // 复位旧字段。之后它们只是历史痕迹，不参与任何判断——
+        // 不复位的话，每次启动都会把用户后来调上去的音量再压回 0
+        if (s.notifySound !== true) { s.notifySound = true; changed = true; }
+        if (s.ttsWarn !== true) { s.ttsWarn = true; changed = true; }
+        return changed;
     }
 
     // -----------------------------------------------------------------------

@@ -138,22 +138,27 @@ app.whenReady().then(async () => {
         ok('海报生成 PNG 成功', false, typeof dataUrl);
     }
 
-    // 7. TTS 判定（没有中文语音包时应灰掉）
+    // 7. TTS 判定（没有中文语音包时要在那一行写清「不会响」）
+    //    开关并进音量后不再 disable 控件——禁用态的滑块长得和「已关闭」
+    //    一样，更容易被误读。改成行尾一行红字说明
     const ttsState = await js(`(async function(){
-        const read = () => { const el = document.getElementById('set-tts');
-            return { disabled: el.disabled, hint: !!document.querySelector('.tts-hint'),
-                     voices: (speechSynthesis.getVoices()||[]).filter(v=>/^zh/i.test(v.lang||'')).length }; };
+        const read = () => {
+            const hint = document.getElementById('tts-hint');
+            const shown = !!hint && hint.style.display !== 'none' && /语音包/.test(hint.textContent || '');
+            return { muted: shown, hint: !!hint,
+                     voices: (speechSynthesis.getVoices()||[]).filter(v=>/^zh/i.test(v.lang||'')).length };
+        };
         // 探测本身有 2.4 秒的重试窗口，最多等 4 秒
         for (let i = 0; i < 20; i++) {
             const s = read();
-            if (s.voices > 0 && !s.disabled) return s;
-            if (s.voices === 0 && s.disabled) return s;
+            if (s.voices > 0 && !s.muted) return s;
+            if (s.voices === 0 && s.muted) return s;
             await new Promise(r => setTimeout(r, 200));
         }
         return read();
     })()`);
-    ok('TTS 可用性判定生效（有中文包则可用，无则灰掉）',
-        (ttsState.voices > 0 && ttsState.disabled === false) || (ttsState.voices === 0 && ttsState.disabled === true),
+    ok('TTS 可用性判定生效（有中文包则正常，无则在那一行写明不会响）',
+        (ttsState.voices > 0 && ttsState.muted === false) || (ttsState.voices === 0 && ttsState.muted === true),
         JSON.stringify(ttsState));
 
     // 8. 网页哨兵状态接口（本验证脚本没起主进程的 HTTP 服务，应拿到 ok:false 而不是抛错）

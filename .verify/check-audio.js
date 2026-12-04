@@ -202,6 +202,47 @@ app.whenReady().then(async () => {
     ok('入定前点「下一首」仍然换曲目', stepping.index === 1, stepping.index);
     ok('入定前点「上一首」也不出声', stepping.callsAfterPrev.length === 0, JSON.stringify(stepping.callsAfterPrev));
 
+    // ---- F. 音量从 0 拖上来，雨声要重新启动 ----
+    // _startNoise 里有一道「volume <= 0 就不建节点」的闸。于是
+    // 「拖到 0 → 入定 → 再拖上来」这条路上节点从来没建过，
+    // setVolume 没有 noiseGain 可调，滑块显示 60 却一路静音
+    const revive = await js(`(function(){
+        Store.settings.soundMode = 'rain';
+        Sound.setMode('rain');
+        Sound.active = true;
+        Sound.volume = 0;
+        Sound.noiseNode = null;      // 模拟「音量 0 时没建节点」
+        Sound.noiseGain = null;
+        window.__calls = [];
+        const el = document.getElementById('sound-vol');
+        el.value = '60';
+        onEnvVolumeChange(el);
+        return {
+            calls: window.__calls.slice(),
+            vol: Sound.volume,
+            setting: Store.settings.soundVolume,
+        };
+    })()`);
+    ok('音量从 0 拖上来会重新启动雨声',
+        revive.calls.indexOf('noise') >= 0, JSON.stringify(revive.calls));
+    ok('拖上来之后音量真的存成 0.6',
+        Math.abs(Number(revive.setting) - 0.6) < 0.001, String(revive.setting));
+
+    // 反向：已经在放的时候拖到 0 不该把节点拆了——
+    // 拆了再拖回来就得重新起噪声，会有一下明显的断
+    const mute = await js(`(function(){
+        Sound.noiseNode = { fake: 1 };
+        Sound.active = true;
+        window.__calls = [];
+        const el = document.getElementById('sound-vol');
+        el.value = '0';
+        onEnvVolumeChange(el);
+        return { calls: window.__calls.slice(), vol: Sound.volume, hasNode: !!Sound.noiseNode };
+    })()`);
+    ok('拖到 0 只把增益压到 0，不拆节点',
+        mute.calls.indexOf('stop:noise') < 0 && mute.hasNode === true,
+        JSON.stringify(mute.calls));
+
     const pass = results.filter((r) => r.pass).length;
     console.log('');
     results.forEach((r) => console.log((r.pass ? 'PASS  ' : 'FAIL  ') + r.name + (r.extra ? '\n      ' + r.extra : '')));

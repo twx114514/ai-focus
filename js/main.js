@@ -879,23 +879,18 @@ function finishTTS(ok) {
     tts.available = ok;
     if (ok) return;
 
-    const box = document.getElementById('set-tts');
-    if (!box) return;
-    box.checked = false;
-    box.disabled = true;
-    Store.settings.ttsWarn = false;
-    Store.save();
-
-    const label = box.closest('label');
-    if (label && !label.querySelector('.tts-hint')) {
-        label.style.opacity = '0.6';
-        label.style.cursor = 'not-allowed';
-        const hint = document.createElement('span');
-        hint.className = 'tts-hint';
-        hint.style.cssText = 'font-size:12px;color:#c84b31;margin-left:4px;';
-        hint.textContent = T('（本机没有中文语音包，此项不可用）');
-        label.appendChild(hint);
+    // 没有中文语音包。滑块留着不动（换一台有语音包的机器就自动恢复），
+    // 但必须写清「这一项现在不会响」，否则用户会以为音量坏了。
+    //
+    // 不把控件 disable：禁用态的滑块长得和「已关闭」几乎一样，
+    // 更容易被误读成「我关了语音」。这里用一行红字说明，控件仍可拖
+    const hint = document.getElementById('tts-hint');
+    if (hint) {
+        hint.textContent = T('（本机没有中文语音包，这一项不会响）');
+        hint.style.display = '';
     }
+    const row = document.getElementById('row-tts-vol');
+    if (row) row.classList.add('is-off');
 }
 
 function speak(text) {
@@ -903,9 +898,10 @@ function speak(text) {
     if (tts.checked && !tts.available) return;
     if (!('speechSynthesis' in window)) return;
 
-    // 提示音量同时管着这一路。0 就不开口——音量拉到 0 还照说，
-    // 用户会以为滑块坏了
-    const raw = Number(Store.settings.alertVolume);
+    // 语音有自己的音量。0 就不开口——音量拉到 0 还照说，
+    // 用户会以为滑块坏了。也不调用 speechSynthesis：说一句 0 音量的
+    // 话仍然要合成一遍，纯属白烧 CPU
+    const raw = Number(Store.settings.ttsVolume);
     const vol = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0.7;
     if (vol <= 0) return;
 
@@ -1581,8 +1577,10 @@ function onFocusDistraction(ev) {
     // 原来只有 heavy 才出声，而 heavy 要等 heavyDistractSec（默认 60 秒），
     // 而且走的是 speechSynthesis——精简版 Windows 常常没有中文语音包，
     // 那条通道本来就是哑的。用户实测「有提示、没声音」就是这个组合造成的。
-    // 这首音是本地合成的，不依赖语音包，也不依赖网络
-    if (Store.settings.notifySound !== false && window.Sound && typeof Sound.alert === 'function') {
+    // 这首音是本地合成的，不依赖语音包，也不依赖网络。
+    //
+    // 开关已经并进音量：alert() 自己判 0，这里不再读 notifySound
+    if (window.Sound && typeof Sound.alert === 'function') {
         try { Sound.alert(); } catch (e) { /* 没声卡就算了，别的通道还在 */ }
     }
 
@@ -1604,9 +1602,9 @@ function onFocusDistraction(ev) {
     }
 
     if (heavy) {
-        if (Store.settings.ttsWarn) {
-            speak(mins >= 1 ? `在别处 ${mins} 分钟了，回来吧。` : '走神了，回来吧。');
-        }
+        // 不再先判开关：speak 里判 ttsVolume，0 直接返回。
+        // 两道判断容易走岔——一处改了另一处没改，就会出现「关了还在说」
+        speak(mins >= 1 ? `在别处 ${mins} 分钟了，回来吧。` : '走神了，回来吧。');
     }
     flashWarning(ev.level);
     showComeback(ev);
@@ -6493,11 +6491,21 @@ function toggleMusic() {
 
 /** 音律区的显隐：只有选「本地音频」才露出选文件和播放方式 */
 function syncSoundControls() {
-    // 提示音量和环境音量是两条线，这里只同步提示那条。
-    // 老存档里没有这个字段，NaN 会把人变成静音，所以兜一个 0.7
+    // 两条声音线的回填都在这里做：提示音（叮）和环境音（雨声 / 音乐）。
+    // 老存档里没有这些字段，NaN 会把人变成静音，所以都兜一个默认值
     if (window.Sound) {
         const av = Number(Store.settings.alertVolume);
         Sound.alertVolume = Number.isFinite(av) ? Math.max(0, Math.min(1, av)) : 0.7;
+
+        const envVol = Store.settings.soundVolume == null ? 0.6 : Store.settings.soundVolume;
+        Sound.setVolume(envVol);
+        const sv = document.getElementById('sound-vol');
+        if (sv) sv.value = String(Math.round(envVol * 100));
+        paintVol('sound-vol-val', Math.round(envVol * 100));
+        // 选了「万籁俱寂」就没有东西可调，把这一行压暗；
+        // 但不 disable——先调好音量再选雨声也是正常顺序
+        const rowEnv = document.getElementById('row-env-vol');
+        if (rowEnv) rowEnv.classList.toggle('is-muted', (Store.settings.soundMode || 'none') === 'none');
     }
 
     const mode = Store.settings.soundMode || 'none';
@@ -6746,7 +6754,9 @@ function restoreSoundPreference() {
     const sel = document.getElementById('sound-select');
     if (sel) sel.value = mode;
 
-    Sound.setVolume(Store.settings.soundVolume == null ? 0.6 : Store.settings.soundVolume);
+    const envVol = Store.settings.soundVolume == null ? 0.6 : Store.settings.soundVolume;
+    Sound.setVolume(envVol);
+
     Sound.setPlayMode(Store.settings.soundPlayMode || 'list');
     // 只记模式，不启动播放：页面刚打开时还没有任何用户手势，
     // 这时候 new AudioContext() 会被挂起，控制台还会刷一条黄色警告
@@ -7343,25 +7353,36 @@ function noteSettingsSaved(msg, bad) {
 }
 
 // ---------------------------------------------------------------------------
-// 提示音量
+// 三条音量：环境音 / 提示音 / 语音播报
 //
-// 分心那声「叮」原来是写死的 0.9，语音播报完全没有音量控制。
-// 用户的要求是「可以调整是否开启语音提示和改变提示音量」——
-// 开关早就有（语音播报那一项），音量一直没有入口。
+// 2026-12-04 把两个开关并进滑块：拖到 0 就是关。留着一个「开关」加一个
+// 「音量」，会出现「开关开着但音量 0」和「开关关着但音量 70」两种自相矛盾
+// 的状态，用户没法判断到底会不会响。
 //
-// 和环境音分开是刻意的：雨声是你主动放着陪自己的，提示音是插进来的。
-// 共用一个滑块的话，把雨声调小会顺带把提醒也调哑，人只会以为提醒坏了。
+// 三条分开而不是合成一条，因为三者场合相反：雨声是你主动放着陪自己的，
+// 提示音是在你没注意时插进来的，语音走的是系统语音包（可能压根没有）。
+// 共用一条的话，把雨声调小会顺带把提醒调哑，人只会以为提醒坏了。
 // ---------------------------------------------------------------------------
 let alertVolTimer = 0;
+let ttsVolTimer = 0;
+
+/**
+ * 把百分比画到滑块右边。0 写「关」而不是 0——
+ * 「0」在音量条上常被读成「最小值」，这里它真的是关
+ */
+function paintVol(valId, v) {
+    const box = document.getElementById(valId);
+    if (!box) return;
+    box.textContent = v <= 0 ? T('关') : String(v);
+    box.classList.toggle('is-off', v <= 0);
+}
 
 function onAlertVolumeChange(el) {
     const v = Math.max(0, Math.min(100, Math.round(Number(el && el.value) || 0)));
     Store.settings.alertVolume = v / 100;
     Store.save();
 
-    const box = document.getElementById('set-alert-vol-val');
-    if (box) box.textContent = String(v);
-
+    paintVol('set-alert-vol-val', v);
     if (window.Sound) Sound.alertVolume = v / 100;
 
     // 拖的时候不响：滑块一步 5%，拖一次会经过十几个值，
@@ -7387,6 +7408,42 @@ function previewAlertVolume(auto) {
         return;
     }
     try { Sound.alert(); } catch (e) { /* 没声卡就算了 */ }
+}
+
+function onTtsVolumeChange(el) {
+    const v = Math.max(0, Math.min(100, Math.round(Number(el && el.value) || 0)));
+    Store.settings.ttsVolume = v / 100;
+    Store.save();
+    paintVol('set-tts-vol-val', v);
+
+    // 语音比「叮」长得多（一句两秒），260ms 太短：拖一下会连排三句，
+    // 上一句还没说完下一句就来了。停手 700ms 再说
+    clearTimeout(ttsVolTimer);
+    ttsVolTimer = setTimeout(() => previewTtsVolume(true), 700);
+}
+
+function previewTtsVolume(auto) {
+    const v = Number(Store.settings.ttsVolume);
+    const vol = Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.7;
+    if (vol <= 0) {
+        if (!auto) toast(T('音量是 0，不会开口'));
+        return;
+    }
+    // 探测过、确认没有中文语音包时，别让「试听」变成按了没反应
+    if (tts.checked && !tts.available) {
+        toast(T('本机没有中文语音包，语音播报不会响'));
+        return;
+    }
+    speak(T('这是语音播报的音量。'));
+}
+
+function onEnvVolumeChange(el) {
+    const v = Math.max(0, Math.min(100, Math.round(Number(el && el.value) || 0)));
+    Store.settings.soundVolume = v / 100;
+    Store.save();
+
+    paintVol('sound-vol-val', v);
+    if (window.Sound) Sound.setVolume(v / 100);
 }
 
 function saveSettings() {
@@ -7424,15 +7481,11 @@ function saveSettings() {
     const sitEl = document.getElementById('set-sedentary');
     if (sitEl) s.sedentaryWarn = sitEl.checked;
 
-    const ttsEl = document.getElementById('set-tts');
-    if (ttsEl && !ttsEl.disabled) s.ttsWarn = ttsEl.checked;
-
+    // 两个旧开关已并进滑块（0 = 关），这里不再读 checkbox
     const ndEl = document.getElementById('set-notify-desktop');
     if (ndEl) s.notifyDesktop = ndEl.checked;
     const nfEl = document.getElementById('set-notify-flash');
     if (nfEl) s.notifyFlash = nfEl.checked;
-    const nsEl = document.getElementById('set-notify-sound');
-    if (nsEl) s.notifySound = nsEl.checked;
 
     // 统计口径。改的是「中断那一场怎么记」，不回算历史记录——
     // 回到过去改口径会让已经看过的数字变，比不统一更让人不信任
@@ -7567,16 +7620,22 @@ function syncSettingsUI() {
     set('set-light', s.lightDistractSec);
     set('set-heavy', s.heavyDistractSec);
     syncAwayHint();
-    check('set-tts', s.ttsWarn);
-    // 提示音量。老存档没有这个字段，回填成默认 70
+    // 三条音量。老存档没有这些字段时回填默认值——
+    // 注意不能把 undefined 当 0，那等于一升级就把人变成静音
     const av = Number.isFinite(s.alertVolume) ? Math.round(s.alertVolume * 100) : 70;
     set('set-alert-vol', av);
-    const avVal = document.getElementById('set-alert-vol-val');
-    if (avVal) avVal.textContent = String(av);
+    paintVol('set-alert-vol-val', av);
+
+    const tv = Number.isFinite(s.ttsVolume) ? Math.round(s.ttsVolume * 100) : 70;
+    set('set-tts-vol', tv);
+    paintVol('set-tts-vol-val', tv);
+
+    const envV = Number.isFinite(s.soundVolume) ? Math.round(s.soundVolume * 100) : 60;
+    set('sound-vol', envV);
+    paintVol('sound-vol-val', envV);
     // 默认开：老版本存下来的数据里没有这两个字段，用 !== false 才不会把它们判成关
     check('set-notify-desktop', s.notifyDesktop !== false);
     check('set-notify-flash', s.notifyFlash !== false);
-    check('set-notify-sound', s.notifySound !== false);
     set('set-mode', ['normal', 'strict', 'gentle'].includes(s.mode) ? s.mode : 'normal');
     set('set-colorblind', s.colorblind ? 'on' : 'off');
     check('set-protect', s.contentProtect);

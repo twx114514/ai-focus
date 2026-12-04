@@ -2398,6 +2398,13 @@ button[disabled]:hover {
     color: var(--ink-2);
 }
 
+/* 设置页两条滑块上下叠着放，「提示音」3 字、「语音播报」4 字，
+   不固定宽度的话两条滑块的起点会错开一截，看着像没对齐 */
+#row-alert-vol .vol-label,
+#row-tts-vol .vol-label {
+    min-width: 4.4em;
+}
+
 .vol-row input[type="range"] {
     flex: 1;
     min-width: 80px;
@@ -2419,6 +2426,32 @@ button[disabled]:hover {
     height: 26px;
     padding: 0 10px;
     font-size: 12px;
+}
+
+/* 音量 0：数字写「关」并压暗。0 在音量条上容易被读成「最小值」 */
+.vol-val.is-off {
+    color: var(--ink-3);
+    opacity: 0.65;
+}
+
+/* 本机没有中文语音包时的说明，接在语音那一行末尾 */
+.vol-row .tts-hint {
+    flex-shrink: 0;
+    font-size: 12px;
+    color: #c84b31;
+    white-space: nowrap;
+}
+
+/* 选了「万籁俱寂」：没有可调的对象，压暗但不禁用——
+   先调好音量再选雨声是正常顺序 */
+.vol-row.is-muted {
+    opacity: 0.55;
+}
+
+/* 专注页那条音量，比设置页窄一点，和上面的下拉左对齐 */
+.sound-vol {
+    margin-top: 8px;
+    padding-left: 2px;
 }
 
 /* --------------------------------------------------------------------------

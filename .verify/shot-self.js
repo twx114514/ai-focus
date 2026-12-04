@@ -60,7 +60,7 @@ app.whenReady().then(async () => {
     let img = await win.webContents.capturePage();
     fs.writeFileSync(path.join(OUT, 'self-1-page.png'), img.toPNG());
 
-    // 设置页：提醒那张卡
+    // 设置页：提醒那张卡（两条声音滑块）
     await js(`(function(){
         const nav = [...document.querySelectorAll('.nav-btn')].find((b) =>
             (b.getAttribute('onclick') || '').includes('tab-settings'));
@@ -72,6 +72,22 @@ app.whenReady().then(async () => {
     await wait(700);
     img = await win.webContents.capturePage();
     fs.writeFileSync(path.join(OUT, 'self-2-volume.png'), img.toPNG());
+
+    // 专注页：环境音那行（选上「听雨」，滑块才有对象可调）
+    await js(`(function(){
+        const nav = [...document.querySelectorAll('.nav-btn')].find((b) =>
+            (b.getAttribute('onclick') || '').includes('tab-module1'));
+        if (nav) nav.click();
+        const sel = document.getElementById('sound-select');
+        sel.value = 'rain';
+        onSoundModeChange(sel);
+        const row = document.getElementById('sound-row') || document.getElementById('row-env-vol');
+        if (row) row.scrollIntoView({ block: 'center' });
+        return 1;
+    })()`);
+    await wait(800);
+    img = await win.webContents.capturePage();
+    fs.writeFileSync(path.join(OUT, 'self-3-envvol.png'), img.toPNG());
 
     console.log('OK');
     app.exit(0);
