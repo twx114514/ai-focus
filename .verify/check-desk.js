@@ -150,6 +150,23 @@ ok('心跳有 90 秒有效期', /PRESENCE_TTL = 90000/.test(webSrc));
 const extSrc = fs.readFileSync(path.join(ROOT, 'extension', 'background.js'), 'utf8');
 ok('扩展有 presence 心跳', /async function checkPresence/.test(extSrc) && /kind: 'presence'/.test(extSrc));
 ok('心跳挂在 alarm 上（SW 被回收也能跑）', /checkPresence\(\);/.test(extSrc));
+// 2026-12-04：扩展的计时改成秒表模型（acc + since），失焦只暂停不结算。
+// 原来失焦就 flush，看五分钟 B 站会切成五条几秒的记录
+ok('扩展用累计秒数计时（acc），不是 now - since',
+    /function elapsed\(st\)/.test(extSrc) && /st\.acc = \(st\.acc \|\| 0\) \+/.test(extSrc));
+ok('失焦只暂停，不结算',
+    /onFocusChanged[\s\S]{0,500}await pause\(\)/.test(extSrc)
+    && !/onFocusChanged[\s\S]{0,500}await flush\(\)/.test(extSrc));
+ok('站内换标签/换视频不结算（按 host 比）',
+    (extSrc.match(/st\.host === host/g) || []).length >= 3);
+ok('连续满 60 秒主动上报一条',
+    /const REPORT_MIN = 60/.test(extSrc) && /reportLongRun\(\);/.test(extSrc));
+// 拦截要的是「进站以来总时长」，不能拿每 60 秒清零的 elapsed——
+// 共用一个计数器的话，60 秒那次上报一清零，90 秒永远到不了
+ok('拦截判定用进站总时长（elapsedTotal），不是每 60 秒清零的 elapsed',
+    /elapsedTotal\(st\) < 90/.test(extSrc) && /function elapsedTotal\(st\)/.test(extSrc));
+ok('扩展版本升到 1.1.0',
+    /"version":\s*"1\.1\.0"/.test(fs.readFileSync(path.join(ROOT, 'extension', 'manifest.json'), 'utf8')));
 ok('切页时立刻报一次（不用等 30 秒）', /await checkPresence\(\)\.catch/.test(extSrc));
 
 const storeSrc = fs.readFileSync(path.join(ROOT, 'js', 'store.js'), 'utf8');

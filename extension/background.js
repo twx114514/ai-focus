@@ -13,6 +13,27 @@
 //
 // MV3 的一个坑：service worker 空闲 30 秒就被杀掉，setInterval 一定失效。
 // 所以下面全部是事件驱动 —— 状态存 chrome.storage.session，不用定时器。
+//
+// ---------------------------------------------------------------------------
+// 计时模型（2026-12-04 重写）
+//
+// 原来是「since 一个时间戳，结算时 now - since」。问题在于**结算点太密**：
+// 浏览器一失焦就 flush 一条，切标签也 flush，站内跳转也 flush。看五分钟
+// B 站会变成五条「5 秒 / 6 秒 / 15 秒」，用户看到的就是「时间记录很奇怪」。
+//
+// 现在改成秒表的模型：
+//   acc   已经累计的有效秒数（暂停过的时间不算）
+//   since 当前这一段从什么时候开始走；0 表示暂停中
+//
+//   · 浏览器失焦 → pause()：acc += now - since，since = 0。**不结算**
+//   · 回到浏览器 → resume()：since = now，接着走
+//   · 站内换标签/换视频（host 相同）→ 只更新标题，计时不断
+//   · 换到别的站 → flush()：结算 acc + 本段，然后 begin 新站
+//   · 累计满 60 秒 → 主动上报一条并重置 acc，避免长时间观看全靠最后那一下
+//     （浏览器崩了会全丢），也避免一条记录长得离谱
+//
+// 这样最小粒度是 60 秒，桌面端再把相邻的同站记录合起来，卡片上就是
+// 「一次 12 分钟」，而不是十二行「60 秒」。
 // ===========================================================================
 
 const ENDPOINT = 'http://127.0.0.1:47823/report';
@@ -75,8 +96,11 @@ function classify(host, title) {
 }
 
 // ---------------------------------------------------------------------------
-// 计时状态：{ host, title, since, category, reason }
+// 计时状态：{ host, title, since, acc, category, reason, tabId }
 // 存 session storage，SW 重启后还在
+//
+// since = 0 表示「暂停中」（浏览器不在前台）。恢复时不要拿 now - since，
+// 那样会把离开的时间也算进去
 // ---------------------------------------------------------------------------
 async function getState() {
   const r = await chrome.storage.session.get('cur');
@@ -86,6 +110,46 @@ async function getState() {
 async function setState(v) {
   if (!v) await chrome.storage.session.remove('cur');
   else await chrome.storage.session.set({ cur: v });
+}
+
+/** 这条停留累计了多少秒（含正在走的这一段）。上报用：每次上报后清零 */
+function elapsed(st) {
+  if (!st) return 0;
+  const run = st.since ? Date.now() - st.since : 0;
+  return Math.round(((st.acc || 0) + run) / 1000);
+}
+
+/**
+ * 从打开这个站到现在一共多少秒（含正在走的这一段）。拦截用。
+ *
+ * 和 elapsed 必须分开：elapsed 每满 60 秒上报一次就清零，而「连续看娱乐站
+ * 超过 90 秒才拦」要的是从进站起的总时长。共用一个计数器的话，60 秒那次
+ * 上报一清零，后面每 30 秒的 alarm 永远只看到 30 秒——拦截再也触发不了。
+ * 这是 2026-12-04 改计时模型时踩到的，check-extension 抓出来的
+ */
+function elapsedTotal(st) {
+  if (!st) return 0;
+  const run = st.since ? Date.now() - st.since : 0;
+  return Math.round(((st.total || 0) + run) / 1000);
+}
+
+/** 浏览器失焦：停表，不结算。回来接着走，中间那段不算 */
+async function pause() {
+  const st = await getState();
+  if (!st || !st.since) return;
+  const d = Date.now() - st.since;
+  st.acc = (st.acc || 0) + d;
+  st.total = (st.total || 0) + d;
+  st.since = 0;
+  await setState(st);
+}
+
+/** 回到浏览器：继续走表 */
+async function resume() {
+  const st = await getState();
+  if (!st || st.since) return;
+  st.since = Date.now();
+  await setState(st);
 }
 
 // ---------------------------------------------------------------------------
@@ -184,13 +248,13 @@ async function getConfig() {
   return r;
 }
 
-/** 把上一条停留记录结算掉并发出去 */
+/** 把当前这条停留结算掉并发出去 */
 async function flush() {
   const st = await getState();
   await setState(null);
   if (!st) return;
 
-  const seconds = Math.round((Date.now() - st.since) / 1000);
+  const seconds = elapsed(st);
   // 少于 3 秒的切换不计。抖一下标签页不该被记成"看了 3 秒抖音"
   if (seconds < 3) return;
 
@@ -205,6 +269,40 @@ async function flush() {
     seconds,
     at: new Date().toISOString(),
   }).catch(() => { });   // 应用没开就静默丢弃，不弹错
+}
+
+// 连续观看每满这么久就上报一条，并从这里重新累计。
+//
+// 为什么不等到切走再报：看一小时 B 站，浏览器崩了/进程被结束，那一小时
+// 就全丢了。60 秒一条，最坏也只丢最后不到一分钟。
+// 也不能更密——一条 5 秒的记录既没信息量，又会让桌面端的列表变成流水账
+const REPORT_MIN = 60;
+
+async function reportLongRun() {
+  const st = await getState();
+  if (!st || !st.since) return;          // 暂停中不上报
+  const sec = elapsed(st);
+  if (sec < REPORT_MIN) return;
+
+  const cfg = await getConfig();
+  if (!cfg.enabled) return;
+
+  await send({
+    host: st.host,
+    title: st.title,
+    category: st.category,
+    reason: st.reason,
+    seconds: sec,
+    at: new Date().toISOString(),
+  }).catch(() => { });
+
+  // 计时不断：从零重新累计，since 接着走。
+  // total 要把刚上报的这一段吃进去——它是「进站以来的总时长」，
+  // 不能跟着 since 一起重置，否则拦截的 90 秒永远差一截
+  st.total = (st.total || 0) + (Date.now() - st.since);
+  st.acc = 0;
+  st.since = Date.now();
+  await setState(st);
 }
 
 /**
@@ -224,7 +322,9 @@ async function checkBlock() {
   const cfg = await getConfig();
   if (!cfg.enabled || !cfg.block) return;
 
-  if ((Date.now() - st.since) / 1000 < 90) return;
+  // 用进站以来的总时长，不是 elapsed——elapsed 每次上报都清零，
+  // 拿它判「连续看 90 秒」永远到不了
+  if (elapsedTotal(st) < 90) return;
 
   try {
     await chrome.tabs.update(st.tabId, { url: chrome.runtime.getURL(BLOCK_PAGE) });
@@ -264,6 +364,8 @@ async function begin(tab) {
     category: c.category,
     reason: c.reason,
     since: Date.now(),
+    acc: 0,
+    total: 0,
   });
 
   await trackBinge(host, c.category, tab.title);
@@ -278,11 +380,27 @@ async function begin(tab) {
 // 事件
 // ---------------------------------------------------------------------------
 chrome.tabs.onActivated.addListener(async (info) => {
-  await flush();
+  let tab;
   try {
-    const tab = await chrome.tabs.get(info.tabId);
-    await begin(tab);
-  } catch (e) { /* 标签页已关闭 */ }
+    tab = await chrome.tabs.get(info.tabId);
+  } catch (e) { return; }   // 标签页已关闭
+
+  const host = hostOf(tab.url || '');
+  const st = await getState();
+
+  // 同一个站内换标签（B 站开两个标签、知乎开两个回答）—— 接着算，不结算。
+  // 原来无条件 flush + begin，每切一次标签就断一段，五分钟能断成十条
+  if (st && host && st.host === host) {
+    st.tabId = tab.id;
+    st.title = tab.title || st.title;
+    if (!st.since) st.since = Date.now();   // 从暂停状态恢复
+    await setState(st);
+    await checkPresence().catch(() => { });
+    return;
+  }
+
+  await flush();
+  await begin(tab);
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
@@ -291,20 +409,22 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   if (!tab.active) return;
 
   const host = hostOf(tab.url || '');
+  const st = await getState();
 
-  // 只是标题变了、站还是同一个 —— 只更新标题，计时起点不动。
+  // 站还是同一个 —— 只更新标题和 tabId，计时不断。
   //
   // 原来这里无条件 flush + begin，后果很严重：标题每变一次就结算一次，
   // 而结算出来的秒数通常不足 3 秒，被 flush 里的 <3 秒规则丢弃，然后重新
   // 从 0 开始计时。于是"标题一直在变"的页面永远攒不到 3 秒 —— 一条都记不上。
   // B 站切视频、知乎开回答、几乎所有单页应用都是这个特征。
-  if (changeInfo.title && !changeInfo.url) {
-    const st = await getState();
-    if (st && st.host === host) {
-      st.title = tab.title || st.title;
-      await setState(st);
-      return;
-    }
+  //
+  // 2026-12-04 又把「URL 变但站没变」也并进这条：B 站点一个视频就换一次
+  // URL（?p=2、/video/BVxxx），原来是 flush + begin，于是每个视频一条记录
+  if (st && host && st.host === host) {
+    st.title = tab.title || st.title;
+    st.tabId = tab.id;
+    await setState(st);
+    return;
   }
 
   await flush();
@@ -322,14 +442,46 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 
 chrome.windows.onFocusChanged.addListener(async (winId) => {
-  // 切到别的应用（winId 为 -1）时结算，回来时重新开始
-  await flush();
-  if (winId !== chrome.windows.WINDOW_ID_NONE) {
-    try {
-      const [tab] = await chrome.tabs.query({ active: true, windowId: winId });
-      if (tab) await begin(tab);
-    } catch (e) { }
+  // 失焦：停表，不结算。
+  //
+  // 这里原来是 flush()——用户切到专注应用看一眼时间，回来就是一条「6 秒」。
+  // 一次连续观看因此被切成五条。现在只暂停：acc 记住已经看了多久，
+  // since 置 0；回来 resume 接着走，中间离开的那段不算
+  if (winId === chrome.windows.WINDOW_ID_NONE) {
+    await pause();
+    return;
   }
+
+  await resume();
+
+  // 回到的是哪个浏览器窗口、那个窗口现在停在哪个站。
+  //
+  // 不能只管 resume 就完事：Chrome 开两个窗口、一个 B 站一个知乎时，
+  // 在窗口之间切换不会触发 tabs.onActivated（每个窗口有自己的活动标签），
+  // 只有这个事件。不看一眼新窗口的活动标签，计时会一直记在旧站头上
+  let tab = null;
+  try {
+    const [t] = await chrome.tabs.query({ active: true, windowId: winId });
+    tab = t || null;
+  } catch (e) { }
+  if (!tab) return;
+
+  const host = hostOf(tab.url || '');
+  const st = await getState();
+  if (!st) {
+    await begin(tab);
+    return;
+  }
+
+  if (host && st.host === host) {
+    st.tabId = tab.id;
+    st.title = tab.title || st.title;
+    await setState(st);
+    return;
+  }
+
+  await flush();
+  await begin(tab);
 });
 
 // ---------------------------------------------------------------------------
@@ -348,6 +500,9 @@ chrome.alarms.onAlarm.addListener((a) => {
   checkBlock();
   checkBinge();
   checkPresence();
+  // 连续看到 60 秒就上报一条并重置累计。浏览器崩了最多丢一分钟，
+  // 也不至于让一条记录长到离谱
+  reportLongRun();
 });
 
 ensureAlarm();
