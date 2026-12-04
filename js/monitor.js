@@ -90,6 +90,9 @@
         segEventId: null,
         // 这一段是否已经升级成「重度打扰」（语音 + 强通知）
         segEscalated: false,
+        // 刚结束的那一段。切走 90 秒内回到同一个地方，接着上一段算，
+        // 不再新起一条——「切到应用看一眼时间」不该算两次分心
+        lastSeg: null,
 
         // 离线那条的 id，避免每 5 秒重记一次
         awayEventId: null,
@@ -234,6 +237,7 @@
         state.segStart = 0;
         state.segEventId = null;
         state.segEscalated = false;
+        state.lastSeg = null;
         state.awayEventId = null;
         state.suspendedUntil = 0;
         state.busy = false;
@@ -275,6 +279,7 @@
         state.segKey = '';
         state.segEventId = null;
         state.segEscalated = false;
+        state.lastSeg = null;
         state.awayEventId = null;
         state.busy = false;
     }
@@ -528,10 +533,23 @@
             // 站点进 key：在 Edge 里从 B 站切到知乎是两件事，不该合成一段
             const key = `${appFull}|${category}|${type}|${site}`;
             if (key !== state.segKey) {
-                state.segKey = key;
-                state.segStart = Date.now();
-                state.segEventId = null;
-                state.segEscalated = false;
+                const last = state.lastSeg;
+                // 同一个地方、90 秒内回来 → 接着上一段算。
+                // segStart 往回拨「已累计的秒数」，时长继续往上加，
+                // 中间离开的那几十秒不计入（人确实没在看）
+                if (last && last.key === key && last.eventId
+                    && Date.now() - last.at <= SEG_GRACE) {
+                    state.segKey = key;
+                    state.segStart = Date.now() - last.seconds * 1000;
+                    state.segEventId = last.eventId;
+                    state.segEscalated = Boolean(last.escalated);
+                    state.lastSeg = null;
+                } else {
+                    state.segKey = key;
+                    state.segStart = Date.now();
+                    state.segEventId = null;
+                    state.segEscalated = false;
+                }
             }
             const dur = Math.max(0, Math.round((Date.now() - state.segStart) / 1000));
             const pol = policy(type, cfg);
@@ -581,7 +599,24 @@
         }
     }
 
+    // 切走多久之内回来，还算同一段。
+    //
+    // 用户看 B 站时点一下应用窗口看时间、回个消息，回来接着看——这不是
+    // 两次分心，是一次被打断的观看。原来每次切走都 closeSeg，回来新起一条，
+    // 于是一次连续观看变成「15 秒 + 20 秒」两条记录，时长和次数都不对。
+    // 90 秒是「看一眼就回来」的上限；再久就是真的干别的去了
+    const SEG_GRACE = 90000;
+
     function closeSeg() {
+        if (state.segKey && state.segStart) {
+            state.lastSeg = {
+                key: state.segKey,
+                at: Date.now(),
+                eventId: state.segEventId,
+                seconds: Math.max(0, Math.round((Date.now() - state.segStart) / 1000)),
+                escalated: state.segEscalated,
+            };
+        }
         state.segKey = '';
         state.segStart = 0;
         state.segEventId = null;

@@ -329,6 +329,51 @@ app.whenReady().then(async () => {
     ok('学习类记录的时长会跟着涨（原来停在第一次记下的秒数）',
         studyGrow.n === 1 && studyGrow.after > studyGrow.first, JSON.stringify(studyGrow));
 
+    // 21e. 切走 90 秒内回来 → 接着上一段算，不新起一条
+    //
+    // 用户看 B 站时点一下应用窗口看时间、回个消息，回来接着看——这不是
+    // 两次分心。原来每次切走都 closeSeg，回来新起一条，一次连续观看
+    // 就变成「15 秒 + 20 秒」两条，时长和次数都不对
+    const resume = await js(`(async function(){
+        Store.data.distractions.length = 0;
+        Store.settings.lightDistractSec = 5;
+        Store.settings.heavyDistractSec = 5;
+        Monitor.stop();
+
+        const bili = { app: 'chrome', title: '哔哩哔哩 - Google Chrome', at: Date.now() };
+        Monitor._setDeps({ idle: function(){ return 1; }, sample: bili, web: function(){ return null; } });
+        Monitor.setPaperMode(false);
+        Monitor.start('sess-resume', { onEvent: function(){}, manual: true });
+
+        await Monitor._tick();
+        await new Promise(function(r){ setTimeout(r, 6000); });
+        await Monitor._tick();
+        const first = Store.data.distractions[0] ? Store.data.distractions[0].seconds : -1;
+
+        // 切到应用自己 → closeSeg
+        Monitor._setDeps({
+            idle: function(){ return 1; },
+            sample: { app: 'ai-focus', title: '珞珈', at: Date.now() },
+            web: function(){ return null; },
+        });
+        await Monitor._tick();
+        const afterSelf = Store.data.distractions.length;
+
+        // 五秒后回来
+        await new Promise(function(r){ setTimeout(r, 5000); });
+        Monitor._setDeps({ idle: function(){ return 1; }, sample: bili, web: function(){ return null; } });
+        await Monitor._tick();
+        await new Promise(function(r){ setTimeout(r, 6000); });
+        await Monitor._tick();
+
+        const n = Store.data.distractions.length;
+        const sec = Store.data.distractions[0] ? Store.data.distractions[0].seconds : -1;
+        Monitor.stop();
+        return { first: first, afterSelf: afterSelf, n: n, sec: sec };
+    })()`);
+    ok('切走一下再回来，不新起一条', resume.n === 1, JSON.stringify(resume));
+    ok('时长接着累加，不是从零重来', resume.sec > resume.first, JSON.stringify(resume));
+
     // 21. 换程序重新计时
     const two = await js(`(async function(){
         Store.data.distractions.length = 0;

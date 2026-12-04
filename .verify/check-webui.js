@@ -18,7 +18,9 @@ function seedItems(n) {
     const out = [];
     for (let i = 0; i < n; i++) {
         out.push({
-            host: 'example.com', title: '学习页 ' + i,
+            // 每条一个不同的站：2026-12-04 加了「同站两分钟内的相邻记录合并」，
+            // 全用 example.com 会被压成一条，这个测试就测不到「200 条不截断」了
+            host: 'study' + i + '.example.com', title: '学习页 ' + i,
             category: 'work', reason: '白名单', seconds: 60,
             at: new Date().toISOString(),
         });

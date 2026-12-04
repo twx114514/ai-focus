@@ -31,11 +31,75 @@
     let presence = null;
     const PRESENCE_TTL = 90000;   // 心跳 30 秒一条，宽到 90 秒；再久就不可信了
 
+    // 同站记录的合并窗口。
+    //
+    // 扩展在「浏览器失焦」时会结算一条——切到应用看一眼、点一下别的窗口，
+    // 都算一次失焦。于是看五分钟 B 站会变成五条「5 秒 / 6 秒 / 15 秒」，
+    // 用户看到的就是「时间记录很奇怪」。
+    //
+    // 判据：同一个站、两条记录的时间差在 2 分钟以内 → 还是同一次连续观看。
+    // 2 分钟是「看一眼别处就回来」和「真的走了」之间的界：接水、回消息都在
+    // 这个范围内；真走了多半超过两分钟
+    const MERGE_GAP = 120000;
+
     const LABEL = {
         work: { text: '学习', cls: 'is-work' },
         play: { text: '娱乐', cls: 'is-play' },
         neutral: { text: '中性', cls: 'is-neutral' },
     };
+
+    /** 记录上显示的站名：能认出 B站 就别显示 bilibili.com */
+    function hostName(h) {
+        const raw = String(h || '');
+        const nice = (window.AppRules && AppRules.siteName) ? AppRules.siteName(raw) : '';
+        return nice || raw;
+    }
+
+    /** 两条记录能不能算同一段连续观看 */
+    function sameRun(a, b) {
+        if (!a || !b) return false;
+        if (a.kind === 'binge' || b.kind === 'binge') return false;
+        if (!a.host || !b.host) return false;
+        if (String(a.host).toLowerCase() !== String(b.host).toLowerCase()) return false;
+        const ta = Date.parse(a.at || '') || 0;
+        const tb = Date.parse(b.at || '') || 0;
+        if (!ta || !tb) return false;
+        return Math.abs(ta - tb) <= MERGE_GAP;
+    }
+
+    /**
+     * 把旧的一条并进新的那条。
+     *
+     * 代表用「新的」：标题、时间戳都是最新的，时长相加。
+     * 分类取更确定的那个——neutral 被 play/work 覆盖，因为扩展对 B 站这种
+     * 明确站点本来就该给 play，给 neutral 只是没认出来
+     */
+    function absorbInto(oldItem, newItem) {
+        newItem.seconds = (Number(newItem.seconds) || 0) + (Number(oldItem.seconds) || 0);
+        if (!newItem.title && oldItem.title) newItem.title = oldItem.title;
+        if (newItem.category === 'neutral' && oldItem.category !== 'neutral') {
+            newItem.category = oldItem.category;
+        }
+        return newItem;
+    }
+
+    /**
+     * 把一批记录按「连续观看」压一遍。
+     *
+     * 输入是时间倒序（新的在前）。启动时读回来的历史也是碎的——扩展在
+     * 上一次运行里已经把同一次观看切成好几条了，不压一遍，卡片一打开
+     * 就是一堆几秒的行
+     */
+    function compact(list) {
+        const out = [];
+        for (let i = 0; i < list.length; i++) {
+            const it = list[i];
+            const head = out[0];
+            if (head && sameRun(head, it)) out[0] = absorbInto(it, head);
+            else out.push(it);
+        }
+        return out;
+    }
 
     function fmtSeconds(s) {
         if (s < 60) return s + ' 秒';
@@ -140,7 +204,7 @@
             const ai = it.ai ? '<span class="web-ai" title="由 AI 判断，不是规则表命中">AI</span>' : '';
             return `<div class="web-row">
                 <span class="web-badge ${lb.cls}">${it.kind === 'binge' ? '连续' : lb.text}</span>
-                <span class="web-host">${esc(it.host)}</span>
+                <span class="web-host">${esc(hostName(it.host))}</span>
                 <span class="web-title">${ai}${esc(it.title).slice(0, 40)}</span>
                 <span class="web-time">${fmtSeconds(it.seconds)}</span>
             </div>`;
@@ -183,7 +247,7 @@
             <div class="web-sum-item"><span>学习</span><b class="c-green">${fmtSeconds(sum.work)}</b></div>
             <div class="web-sum-item"><span>娱乐</span><b class="c-red">${fmtSeconds(sum.play)}</b></div>
             <div class="web-sum-item"><span>中性</span><b>${fmtSeconds(sum.neutral)}</b></div>
-            <div class="web-sum-item"><span>娱乐最多</span><b class="c-red">${top ? esc(top) : '—'}</b></div>
+            <div class="web-sum-item"><span>娱乐最多</span><b class="c-red">${top ? esc(hostName(top)) : '—'}</b></div>
         `;
     }
 
@@ -273,6 +337,7 @@
         } catch (e) {
             items = [];
         }
+        items = compact(items);
         // 今天有记录 = 扩展确实在跑。主进程只保留当天的，所以「装过没有」
         // 只能在这里落一个标记，给上手清单用
         if (items.length && typeof markExtSeen === 'function') markExtSeen();
@@ -287,8 +352,15 @@
         }
 
         unsubscribe = window.webSentinel.onReport((item) => {
-            items.unshift(item);
-            if (items.length > MAX_ITEMS) items.length = MAX_ITEMS;
+            // 同一次连续观看不要拆成好几条：扩展在浏览器失焦时就结算一条，
+            // 切到应用看一眼回来，卡片上就多一行「6 秒」
+            const head = items[0];
+            if (head && sameRun(head, item)) {
+                items[0] = absorbInto(head, item);
+            } else {
+                items.unshift(item);
+                if (items.length > MAX_ITEMS) items.length = MAX_ITEMS;
+            }
             if (typeof markExtSeen === 'function') markExtSeen();
             renderAll();
             if (item.kind === 'binge') handleBinge(item);
@@ -328,5 +400,10 @@
 
     document.addEventListener('DOMContentLoaded', init);
 
-    window.WebSentinel = { renderAll, latest, presenceNow, setPresence };
+    // 内部函数也挂出去，供验证脚本直接测合并规则——
+    // 通过 IPC 造五条碎片再断言 DOM，测的是事件链路，不是这条规则
+    window.WebSentinel = {
+        renderAll, latest, presenceNow, setPresence,
+        _compact: compact, _sameRun: sameRun, _hostName: hostName,
+    };
 })();
