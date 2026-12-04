@@ -212,8 +212,8 @@ window.I18N_EN = {
     "任务栏闪烁（窗口在后台时唯一一定看得见的）": "Taskbar flash (the only sure signal when the window is behind)",
     "提示音": "Chime",
     "语音播报": "Voice",
-    "拖到 0 就是关。雨声和音乐的音量在专注页那行调。":
-        "Drag to 0 to turn it off. Rain and music volume live on the focus page.",
+    "拖到 0 就是关。雨声和音乐的音量在首页圆盘下面那行调。":
+        "Drag to 0 to turn it off. Rain and music volume live on the line under the dial.",
     "音量": "Volume",
     "拔掉电源时提醒一句": "Warn when unplugged",
     "外观与氛围": "Appearance",
