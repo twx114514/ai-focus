@@ -48,6 +48,31 @@
 
     const TICK_MS = 5000;                    // 5 秒一轮。够快，开销可忽略
     const FG_KEEP_MS = 10 * 60 * 1000;       // 只留最近 10 分钟的前台样本
+    // 前台窗口被本应用盖住多少，才认为「屏幕上其实是应用」。
+    // 0.85 是「基本看不见了」：留 15% 给露出来的边角
+    const COVER_SELF = 0.85;
+    // 第二条路：中心点被盖 + 应用占了半屏以上
+    const COVER_SCREEN = 0.5;
+
+    /**
+     * 屏幕上到底是不是本应用。
+     *
+     * GetForegroundWindow 回答「谁有焦点」，不回答「你看得见谁」。把窗口拉到
+     * 浏览器前面但没点它，焦点还在浏览器，于是照样记「在看 B 站」——而他眼前
+     * 根本没有 B 站。两条路任一成立就算被盖住：
+     *
+     *   ① 前台窗口基本被盖住（cover ≥ 0.85）—— 最直接
+     *   ② 前台窗口中心被盖住，且应用占了半屏以上 —— 应用窗口比前台小时也能命中。
+     *      1920 屏上一个 1280 的窗口盖住 B 站视频主体、两侧还露着，走的就是这条
+     *
+     * ② 里「半屏以上」是必须的：不然一个 300px 的悬浮窗飘在视频中心，
+     * 就能把整场分心抹掉。宁可少记，不可错记——但也不能少到这个程度
+     */
+    function isCovered(fg) {
+        if (!fg) return false;
+        if (Number(fg.cover) >= COVER_SELF) return true;
+        return Boolean(fg.centerHit) && Number(fg.screenShare) >= COVER_SCREEN;
+    }
 
     const state = {
         running: false,
@@ -385,7 +410,10 @@
             // 覆盖 WPS、Outlook、Foxit 这类进程名不在表里的软件。
             // 没采到（老脚本、受保护进程）就是 null，判定退化成原来的样子
             const meta = fg.meta || null;
-            const selfFront = isSelfApp(appFull) || (!appFull && !title);
+            // 前台是浏览器，但屏幕上是应用 → 不算在看浏览器。
+            // 这条和「前台就是自己」是两回事：那个看焦点，这个看遮挡
+            const covered = isCovered(fg);
+            const selfFront = isSelfApp(appFull) || (!appFull && !title) || covered;
 
             let category0 = (window.AppRules && window.AppRules.categorize)
                 ? window.AppRules.categorize(appFull, title, meta)
@@ -463,6 +491,9 @@
             state.lastDecision = {
                 at: Date.now(), type, idleSec, app: appFull, title,
                 category, category0, rawCategory, site, selfFront, meta,
+                cover: Number(fg.cover) || 0,
+                centerHit: Boolean(fg.centerHit),
+                screenShare: Number(fg.screenShare) || 0,
             };
 
             // ---- 人走了：单独一条，不计数，每轮刷新时长 ----

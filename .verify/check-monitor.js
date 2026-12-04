@@ -35,7 +35,12 @@ function sceneCode(p) {
         // 想让前面是哪个程序就是哪个程序。不换的话每个场景要真起一次 PowerShell
         Monitor._setDeps({
             idle: function(){ return P.idle; },
-            sample: { app: P.app, title: P.title || '', at: Date.now() },
+            sample: {
+                app: P.app, title: P.title || '', at: Date.now(),
+                cover: P.cover || 0,
+                centerHit: Boolean(P.centerHit),
+                screenShare: P.screenShare || 0,
+            },
             // P.web = 扩展心跳说「此刻浏览器里是哪个站」。不传就是没装扩展
             web: P.web
                 ? function(){ return Object.assign({ at: Date.now() }, P.web); }
@@ -238,6 +243,49 @@ app.whenReady().then(async () => {
     })()`);
     ok('同一段只入库一次', grow.first === 1 && grow.total === 1, JSON.stringify(grow));
     ok('时长随停留时间增长（不是永远 15 秒）', grow.last && grow.last.s >= 2, JSON.stringify(grow.last));
+
+    // 21b. 浏览器被本应用窗口盖住（2026-12-04 用户报障）
+    //
+    // 「B 站没最小化，专注应用置顶挡住浏览器，仍然判定正在看 B 站」。
+    // 根因：GetForegroundWindow 只回答「谁有焦点」。把窗口拉到前面但没点它，
+    // 焦点还在浏览器，于是照样记 B 站——而他眼前根本没有 B 站。
+    const covered = await run({
+        app: 'chrome', title: '哔哩哔哩 - Google Chrome', cover: 0.95,
+        light: 5, heavy: 5, wait: 6000,
+    });
+    ok('浏览器被本应用窗口盖住 → 不算在看 B 站', covered.length === 0, JSON.stringify(covered));
+
+    const halfCovered = await run({
+        app: 'chrome', title: '哔哩哔哩 - Google Chrome', cover: 0.5,
+        light: 5, heavy: 5, wait: 6000,
+    });
+    ok('只盖住一半 → 仍然算在看（人确实看得见那半屏）',
+        halfCovered.length === 1, JSON.stringify(halfCovered));
+
+    const justCovered = await run({
+        app: 'chrome', title: '哔哩哔哩 - Google Chrome', cover: 0.85,
+        light: 5, heavy: 5, wait: 6000,
+    });
+    ok('刚好到 0.85 就算盖住（阈值边界不抖）', justCovered.length === 0, JSON.stringify(justCovered));
+
+    // 应用窗口比浏览器小时，面积比上不去，但视频主体被盖住了。
+    // 1920 屏 + 1280 窗口就是这种：cover 只有 0.55
+    const centerOnly = await run({
+        app: 'chrome', title: '哔哩哔哩 - Google Chrome', cover: 0.55,
+        centerHit: true, screenShare: 0.55,
+        light: 5, heavy: 5, wait: 6000,
+    });
+    ok('面积只盖一半、但视频中心被挡住且应用占半屏 → 也算盖住',
+        centerOnly.length === 0, JSON.stringify(centerOnly));
+
+    // 小悬浮窗：中心点被盖住，但只占 20% 屏，人明明看得见视频
+    const floating = await run({
+        app: 'chrome', title: '哔哩哔哩 - Google Chrome', cover: 0.2,
+        centerHit: true, screenShare: 0.2,
+        light: 5, heavy: 5, wait: 6000,
+    });
+    ok('小窗飘在视频中心 → 仍然算在看（别把整场分心抹掉）',
+        floating.length === 1, JSON.stringify(floating));
 
     // 21. 换程序重新计时
     const two = await js(`(async function(){
