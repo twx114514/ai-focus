@@ -237,7 +237,8 @@ contextBridge.exposeInMainWorld('host', {
      * 模型不被允许把东西判成 fun（那会进分心次数，等于扣分）。
      *
      * @param {{product: string, company?: string, desc?: string}} p
-     * @returns {Promise<{category: 'study'|null, cached?: boolean, reason?: string}>}
+     * 返回 fun 只代表「模型觉得像娱乐」，页面会写成标注，不据此扣分。
+     * @returns {Promise<{category: 'study'|'fun'|null, cached?: boolean, reason?: string}>}
      */
     classifyApp: (p) => ipcRenderer.invoke('app:ai-classify', p || {}),
 

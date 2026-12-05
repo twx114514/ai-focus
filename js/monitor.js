@@ -216,7 +216,7 @@
     }
 
     /** 文案。detail 里要能读出「去了哪」，但不能像在骂人 */
-    function describe(type, { app, title, idleSec, label, category, site }) {
+    function describe(type, { app, title, idleSec, label, category, site, aiFun }) {
         const where = label || app || '别的地方';
         if (type === 'away') {
             const m = Math.max(1, Math.round((idleSec || 0) / 60));
@@ -254,7 +254,10 @@
         }
         // 认不出用途的软件。同样只写应用名，不写窗口标题——
         // 标题里可能是文件名、聊天对象、文档名，没理由为了「记全」把那些存下来
-        if (type === 'app') return `在 ${where} 里（用途不明）`;
+        if (type === 'app') {
+            // AI 说是娱乐，就写出来——但只标注，不计分心（原因见 tick 里的 aiFun）
+            return aiFun ? `在 ${where} 里（AI 判为娱乐）` : `在 ${where} 里（用途不明）`;
+        }
         // fun / social
         if (site) return `在 ${where} 看 ${site}`;
         if (page) return `在 ${where}：${page}`;
@@ -492,11 +495,18 @@
             // 异步、不 await。命中缓存立刻生效；没命中就发一次请求，结果进 appUse，
             // 下一轮 tick 才用得上。让 5 秒一轮的判定等一次网络往返，代价不划算。
             const rawCategory = category0;
+            // AI 补判出来的「娱乐」只当标签用，不改分类。
+            //
+            // 改了分类就会走进 fun 那条路：计入分心次数、弹窗、闪红。
+            // 那是拿模型的猜测扣用户的分，和「宁可漏报，不可错记」相冲。
+            // 已知的播放器 / 游戏平台由关键词表定性并计数，长尾软件只标注
+            let aiFun = false;
             if (category0 === 'other' && meta && meta.product) {
                 const akey = appUseKey(meta);
                 if (state.appUse.has(akey)) {
                     const ai = state.appUse.get(akey);
-                    if (ai) category0 = ai;
+                    if (ai === 'study') category0 = 'study';
+                    else if (ai === 'fun') aiFun = true;
                 } else {
                     askAppUse(akey, meta);
                 }
@@ -624,7 +634,7 @@
                     kind,
                     counted: pol.counted,
                     level: pol.level,
-                    detail: describe(type, { app: appFull, title, idleSec, label, category, site }),
+                    detail: describe(type, { app: appFull, title, idleSec, label, category, site, aiFun }),
                     seconds: dur,
                     app: appFull, appTitle: title, category, site,
                 });

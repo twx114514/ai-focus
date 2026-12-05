@@ -1,7 +1,8 @@
 // AI 判断软件用途的单元测试：纯 Node，不起窗口、不发请求
 //
-// 这一层最危险的地方不是判错，是「把东西判成娱乐」——那会进分心次数，
-// 等于给用户扣分。所以下面一半的用例在守这一条。
+// 2026-12-05 起模型可以答 fun，但 fun 只当标签：monitor 里它不改 category，
+// 记录仍走 app 类型（counted=false）。所以这里既测「能判娱乐」，
+// 也测「判成娱乐不会变成 fun 分类」。
 const B = require('../lib/appbrain');
 const fs = require('fs');
 const path = require('path');
@@ -40,15 +41,26 @@ ok('大小写和商标符号不影响键',
     B.appKey('Microsoft® Windows®', 'MS') === B.appKey('microsoft windows', 'ms'));
 ok('产品名为空就没有键（不发盲猜请求）', B.appKey('', 'Some Co') === '');
 
-// --- 解析回复：只接受学习 ---
+// --- 解析回复：三档，但含糊不猜 ---
 ok('回复 study → 采纳', B.parseReply('study') === 'study');
 ok('回复 Study. → 采纳', B.parseReply('Study.') === 'study');
 ok('回复中文「学习软件」→ 采纳', B.parseReply('这是一个学习软件') === 'study');
+ok('回复 fun → 采纳（只作标签）', B.parseReply('fun') === 'fun');
+ok('回复 game → 采纳为 fun', B.parseReply('this is a game') === 'fun');
 ok('回复 neutral → 不采纳', B.parseReply('neutral') === null);
-ok('回复 game → 不采纳', B.parseReply('this is a game') === null);
 ok('含糊（既说游戏又说学习）→ 不采纳',
     B.parseReply('could be a game or a study tool') === null);
 ok('空回复 → 不采纳', B.parseReply('') === null);
+
+// --- 关键约束：判成 fun 也不能变成 fun 分类（那会扣分）---
+ok('monitor 不把 AI 的 fun 写进 category',
+    /ai === 'fun'\)\s*aiFun = true/.test(monSrc) && !/category0 = ai;/.test(monSrc));
+ok('AI 判娱乐的记录写成标注',
+    /AI 判为娱乐/.test(monSrc) && /type === 'app'/.test(monSrc));
+ok('缓存里 fun 能存下来（下次不用再问）', (() => {
+    const b = B.createAppBrain({ ask: async () => 'fun' });
+    return b._parseReply('fun') === 'fun';
+})());
 
 // --- 系统组件：问了也是浪费，还可能被答成 study ---
 ok('Windows 系统描述算系统组件',

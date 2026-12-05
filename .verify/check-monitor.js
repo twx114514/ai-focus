@@ -484,6 +484,16 @@ app.whenReady().then(async () => {
     // 纸面模式 + 人走了 → 不记（那一场本来就不管你离没离开）
     ok('classify: 纸面模式 + 离开电脑 → none', cls[6] === 'none', cls[6]);
 
+    // AI 判出来的「娱乐」只当标签，记录仍是 app（不计分心）
+    const descAi = await js(`(function(){
+        return [
+            Monitor.describe('app', { app: 'qqmusic', label: 'QQ音乐', category: 'other', aiFun: true }),
+            Monitor.describe('app', { app: 'somegame', label: 'somegame', category: 'other' }),
+        ];
+    })()`);
+    ok('AI 判娱乐 → 记录里写出来', /AI 判为娱乐/.test(descAi[0]), descAi[0]);
+    ok('AI 没判出来 → 用途不明', /用途不明/.test(descAi[1]), descAi[1]);
+
     // -----------------------------------------------------------------
     // 七、音频：多选 + 播放方式
     // -----------------------------------------------------------------
