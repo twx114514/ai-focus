@@ -120,6 +120,9 @@
     function handleBinge(item) {
         const host = item.host || '娱乐站';
         const mins = item.minutes || Math.round((item.seconds || 0) / 60);
+        // 显示用站名：记录里写「连续刷 B站」，别把域名摆到人眼前。
+        // site 字段仍然存域名——Top3 按域名聚合，站名会让两个写法分裂成两行
+        const nice = (window.AppRules && AppRules.siteName && AppRules.siteName(host)) || host;
 
         // 记进分心记录，让"今日分心 Top3"和行为报告都能看见它
         if (window.Store && typeof Store.addDistraction === 'function') {
@@ -132,7 +135,7 @@
                 kind: 'binge',
                 sessionId: sid,
                 // detail 是给人看的整句，不带分钟数，免得连着刷两次读起来像两条不同的事
-                detail: '连续刷 ' + host,
+                detail: '连续刷 ' + nice,
                 seconds: item.seconds || mins * 60,
                 // 域名单独放 site：Top3 按 site 优先聚合。
                 // 早先塞进 app，结果「最常去哪儿」里出现 bilibili.com 这种域名，
@@ -180,7 +183,7 @@
 
         if (focusing && inTitle !== false && sameHost !== false && typeof showModal === 'function') {
             showModal('已经刷了 ' + mins + ' 分钟',
-                '<p>你在 <b>' + esc(host) + '</b> 连续待了 ' + mins + ' 分钟。</p>'
+                '<p>你在 <b>' + esc(nice) + '</b> 连续待了 ' + mins + ' 分钟。</p>'
                 + '<p style="margin-top:10px;color:var(--ink-2);">'
                 + '算法推荐流没有终点，你不主动停，它不会停。'
                 + '起身喝口水，回来把刚才那件事做完——只要 15 分钟。</p>');

@@ -26,16 +26,26 @@ const ok = (name, pass, extra) => results.push({ name, pass, extra: extra === un
 
 // ---- mock chrome ----
 const sent = [];
-const sess = {};
+const sess = { cur: undefined, binge: undefined };
 const handlers = {};
 const alarms = {};
 
 const chrome = {
     storage: {
         session: {
-            get: async () => ({ cur: sess.cur }),
-            set: async (o) => { if ('cur' in o) sess.cur = o.cur; },
-            remove: async (k) => { if (k === 'cur') delete sess.cur; },
+            // 要认 key：cur 是停留计时，binge 是「连续刷」计时，两个都得能读写
+            get: async (k) => {
+                if (typeof k === 'string') { const o = {}; o[k] = sess[k]; return o; }
+                return { cur: sess.cur, binge: sess.binge };
+            },
+            set: async (o) => {
+                if ('cur' in o) sess.cur = o.cur;
+                if ('binge' in o) sess.binge = o.binge;
+            },
+            remove: async (k) => {
+                if (k === 'cur') delete sess.cur;
+                if (k === 'binge') delete sess.binge;
+            },
         },
         local: {
             get: async (d) => Object.assign({}, d),
@@ -86,6 +96,7 @@ vm.runInContext(src, ctx);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // presence 和 binge 也走同一个 send，只看「停留记录」
 const stays = () => sent.filter((x) => !x.kind);
+const binges = () => sent.filter((x) => x.kind === 'binge');
 
 function tabOf(url, title) {
     return { id: 1, url: url, title: title || '', active: true };
@@ -181,6 +192,33 @@ function tabOf(url, title) {
         handlers.activated({ tabId: 1 }),
     ]);
     ok('同一毫秒多个事件只结算一次', stays().length === 1, JSON.stringify(stays()));
+
+    // ---------- I. 连续刷计时跟着浏览器暂停 ----------
+    //
+    // 用户报：B 站挂在后台去干活，15 分钟后收到一条「连续刷 15 分钟」。
+    // 原来「连续刷」按墙上时间走，失焦只停了停留计时，没停它
+    await handlers.updated(1, { url: 'https://www.bilibili.com/video/BV4' },
+        tabOf('https://www.bilibili.com/video/BV4', '视频四_哔哩哔哩'));
+    sess.binge.since = Date.now() - 10 * 60000;   // 已经看了 10 分钟
+    await handlers.focus(-1);                     // 切到别的应用
+    ok('失焦时连续刷计时也停',
+        Boolean(sess.binge) && sess.binge.since === 0 && sess.binge.acc >= 10 * 60000 - 100,
+        JSON.stringify(sess.binge || null));
+
+    sent.length = 0;
+    await handlers.alarm({ name: 'guard' });
+    await wait(80);
+    ok('挂在后台不算连续刷', binges().length === 0, JSON.stringify(binges()));
+
+    await handlers.focus(1);
+    sess.binge.acc = 5 * 60000;                   // 前台已经看了 5 分钟
+    sess.binge.since = Date.now() - 11 * 60000;   // 又看了 11 分钟
+    sent.length = 0;
+    await handlers.alarm({ name: 'guard' });
+    await wait(80);
+    ok('回到前台继续累计，满 15 分钟才报', binges().length === 1, JSON.stringify(binges()));
+    ok('报的分钟数按累计算', binges()[0] && binges()[0].minutes >= 15,
+        binges()[0] ? String(binges()[0].minutes) : '—');
 
     console.log('\n===== 结果 =====');
     let fail = 0;

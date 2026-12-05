@@ -174,7 +174,7 @@ app.whenReady().then(async () => {
                      times: (txt.match(/bilibili\\.com/g) || []).length, txt: txt.slice(0, 80) } : null;
     })()`);
     ok('连续刷记录可被 Top3 聚合（detail 不带分钟数）',
-        !!binge && /^连续刷 bilibili\.com$/.test(binge.detail), binge && binge.detail);
+        !!binge && /^连续刷 B站$/.test(binge.detail), binge && binge.detail);
     ok('连续刷记录不把域名当应用名',
         !!binge && binge.app === '' && binge.cat === 'play', binge && JSON.stringify({ app: binge.app, cat: binge.cat }));
     ok('分心记录里域名不重复出现',

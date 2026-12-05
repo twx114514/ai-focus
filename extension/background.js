@@ -133,23 +133,44 @@ function elapsedTotal(st) {
   return Math.round(((st.total || 0) + run) / 1000);
 }
 
-/** 浏览器失焦：停表，不结算。回来接着走，中间那段不算 */
+/**
+ * 浏览器失焦：停表，不结算。回来接着走，中间那段不算。
+ *
+ * 「连续刷」那条计时也要一起停。原来只停了停留计时，连续刷还在按墙上时间走——
+ * 用户把 B 站挂在后台去干活，15 分钟后收到一条「连续刷 B 站 15 分钟」。
+ * 他自己没看，凭什么算他刷了
+ */
 async function pause() {
   const st = await getState();
-  if (!st || !st.since) return;
-  const d = Date.now() - st.since;
-  st.acc = (st.acc || 0) + d;
-  st.total = (st.total || 0) + d;
-  st.since = 0;
-  await setState(st);
+  if (st && st.since) {
+    const d = Date.now() - st.since;
+    st.acc = (st.acc || 0) + d;
+    st.total = (st.total || 0) + d;
+    st.since = 0;
+    await setState(st);
+  }
+
+  const b = await getBinge();
+  if (b && b.since) {
+    b.acc = (b.acc || 0) + (Date.now() - b.since);
+    b.since = 0;
+    await setBinge(b);
+  }
 }
 
 /** 回到浏览器：继续走表 */
 async function resume() {
   const st = await getState();
-  if (!st || st.since) return;
-  st.since = Date.now();
-  await setState(st);
+  if (st && !st.since) {
+    st.since = Date.now();
+    await setState(st);
+  }
+
+  const b = await getBinge();
+  if (b && !b.since) {
+    b.since = Date.now();
+    await setBinge(b);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -188,15 +209,22 @@ async function trackBinge(host, category, title) {
     }
     return;
   }
-  await setBinge({ host, title: title || host, since: Date.now(), reported: false });
+  await setBinge({ host, title: title || host, since: Date.now(), acc: 0, reported: false });
+}
+
+/** 这条「连续刷」累计了多久（含正在走的那一段，暂停时不走） */
+function bingeMs(b) {
+  if (!b) return 0;
+  return (b.acc || 0) + (b.since ? Date.now() - b.since : 0);
 }
 
 async function checkBinge() {
   const b = await getBinge();
   if (!b || b.reported) return;
 
-  const minutes = Math.round((Date.now() - b.since) / 60000);
-  if (Date.now() - b.since < BINGE_MS) return;
+  const total = bingeMs(b);
+  if (total < BINGE_MS) return;
+  const minutes = Math.round(total / 60000);
 
   const cfg = await getConfig();
   if (!cfg.enabled) return;

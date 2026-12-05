@@ -220,19 +220,52 @@ app.whenReady().then(async () => {
     ok('纸面模式下刷 B 站 → 照记（开关不是免死金牌）',
         r.length === 1 && r[0].counted === true, JSON.stringify(r));
 
+    log('---- 三之二、认不出用途的软件 ----');
+
+    // 16b. 规则表里没有的软件（新装的、小众的、游戏启动器）
+    //
+    // 用户报「只有常见应用有记录，其他很多应用都不计入」。原来 category
+    // 是 other 时和 unknown 一起被丢掉——用途不明不等于没发生
+    r = await run({ idle: 3, app: 'somegame', title: '某游戏', light: 5, heavy: 5, wait: 5300 });
+    ok('认不出用途的软件 → 记一条，不计分心',
+        r.length === 1 && r[0].counted === false && r[0].kind === 'app',
+        JSON.stringify(r));
+    ok('记录里写得出应用名，不写窗口标题',
+        r.length === 1 && /somegame/i.test(r[0].detail) && !/某游戏/.test(r[0].detail),
+        r[0] ? r[0].detail : '—');
+
+    // 16c. Windows 自己的界面组件不该进记录
+    r = await run({ idle: 3, app: 'SearchHost', title: '搜索', light: 5, heavy: 5, wait: 5300 });
+    ok('开始菜单 / 搜索这类系统组件 → 不记', r.length === 0, JSON.stringify(r));
+
+    // 16d. 纸面模式开着时，点一下自己的窗口也不能记
+    //
+    // 2026-12-05 实测：纸面模式分支排在 selfFront 前面，绕过了「前台是自己」
+    // 这道判断，记录里出现「在 珞珈专注 里（25 秒）」
+    r = await run({
+        idle: 3, app: 'AI-Focus', title: '珞珈·专注',
+        light: 5, heavy: 5, wait: 5300, paper: true,
+    });
+    ok('纸面模式 + 前台是本应用 → 不记（别把自己记下来）', r.length === 0, JSON.stringify(r));
+
     log('---- 四、系统弹窗 / 最小化 ----');
 
     // 17. 打开文件选择框：前台变成系统对话框，且在 suspend 窗口内
     r = await run({ idle: 3, app: 'explorer', title: '打开', light: 5, heavy: 5, wait: 5300, suspend: 60000 });
     ok('文件选择框打开期间 → 不记', r.length === 0, JSON.stringify(r));
 
-    // 18. 文件框进程被判成 other，即使没 suspend 也不记
+    // 18. 文件框进程被判成 other，即使没 suspend 也不计入分心
+    //
+    // 2026-12-05：other 从「不记」改成「记但不计」。用户报「很多应用都不计入」——
+    // 用途不明不等于没发生，记录该有，只是不该扣分
     r = await run({ idle: 3, app: 'explorer', title: '打开', light: 5, heavy: 5, wait: 5300 });
-    ok('资源管理器/对话框 → other，不记', r.length === 0, JSON.stringify(r));
+    ok('资源管理器/对话框 → 记一条，不计分心',
+        r.length === 1 && r[0].counted === false, JSON.stringify(r));
 
     // 19. 最小化后前台是另一个普通程序
     r = await run({ idle: 3, app: 'snippingtool', title: '截图工具', light: 5, heavy: 5, wait: 5300 });
-    ok('最小化后前台是普通工具 → 不记', r.length === 0, JSON.stringify(r));
+    ok('最小化后前台是普通工具 → 记一条，不计分心',
+        r.length === 1 && r[0].counted === false, JSON.stringify(r));
 
     log('---- 五、段合并与时长刷新 ----');
 
@@ -437,8 +470,9 @@ app.whenReady().then(async () => {
             Monitor.classify({ idleSec: 3, category: 'fun', selfFront: false, paperMode: false, cfg }),
             Monitor.classify({ idleSec: 300, category: 'other', selfFront: false, paperMode: false, cfg }),
             Monitor.classify({ idleSec: 300, category: 'fun', selfFront: false, paperMode: false, cfg }),
-            Monitor.classify({ idleSec: 300, category: 'study', selfFront: false, paperMode: true, cfg }),
+            Monitor.classify({ idleSec: 3, category: 'study', selfFront: false, paperMode: true, cfg }),
             Monitor.classify({ idleSec: null, category: 'fun', selfFront: false, paperMode: false, cfg }),
+            Monitor.classify({ idleSec: 300, category: 'study', selfFront: false, paperMode: true, cfg }),
         ];
     })()`);
     ok('classify: 学习类 → study', cls[0] === 'study', cls[0]);
@@ -447,6 +481,8 @@ app.whenReady().then(async () => {
     ok('classify: 无操作 + 娱乐 → fun（在看视频）', cls[3] === 'fun', cls[3]);
     ok('classify: 纸面模式 + 学习类 → quiet（照记，不计数）', cls[4] === 'quiet', cls[4]);
     ok('classify: idle 读不到也不影响分类', cls[5] === 'fun', cls[5]);
+    // 纸面模式 + 人走了 → 不记（那一场本来就不管你离没离开）
+    ok('classify: 纸面模式 + 离开电脑 → none', cls[6] === 'none', cls[6]);
 
     // -----------------------------------------------------------------
     // 七、音频：多选 + 播放方式

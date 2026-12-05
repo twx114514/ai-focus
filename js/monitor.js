@@ -121,6 +121,19 @@
         const awaySec = Math.max(300, heavy * 5);
         const away = idleSec != null && idleSec >= awaySec;
 
+        // 人不动，但前面放着视频/聊天 → 是「在看」，不是「离开」
+        if (away && (category === 'fun' || category === 'social')) return category;
+
+        // 人走了。纸面模式下不记——那一场本来就不管你离没离开
+        if (away) return paperMode ? 'none' : 'away';
+
+        // 前台就是本应用：屏幕上没有别的软件，什么都没发生。
+        //
+        // 这一条必须排在纸面模式前面。2026-12-05 踩到：纸面模式开着时先返回了
+        // quiet，绕过了这道判断，于是点一下自己的窗口就被记成
+        // 「在 珞珈专注 里」——用户看到的是一条「应用把自己也记下来了」的记录
+        if (selfFront) return 'self';
+
         // 纸面模式：只把娱乐和社交当分心，其余不计数——但要留记录。
         //
         // 原来这里直接 return 'none'，整场专注一条记录都不写。用户看到的
@@ -128,17 +141,18 @@
         // 纸面模式的本意是「别把我翻纸质资料算成走神」，不是「别记录」。
         // 所以改成 quiet：照记，只是 counted=false——不弹窗、不进分心次数。
         if (paperMode && category !== 'fun' && category !== 'social') {
-            return (category === 'browser' || category === 'study') ? 'quiet' : 'none';
+            if (category === 'browser' || category === 'study') return 'quiet';
+            if (category === 'other') return 'app';
+            return 'none';
         }
 
-        if (away) {
-            // 人不动，但前面放着视频/聊天 → 是「在看」，不是「离开」
-            if (category === 'fun' || category === 'social') return category;
-            return 'away';
-        }
-
-        if (selfFront) return 'self';
-        if (!category || category === 'unknown' || category === 'other') return 'none';
+        if (!category || category === 'unknown') return 'none';
+        // 规则表认不出的软件（新装的、小众的、游戏启动器）也记一条。
+        //
+        // 原来这里和 unknown 一起返回 none，于是「只有常见应用有记录」——
+        // 用户测了十个软件，八个不出现，看着就是坏了。用途不明不等于没发生，
+        // 记下来但不计数、不弹窗，这才对得上「应用记录」这个说法
+        if (category === 'other') return 'app';
         return category;   // study / browser / fun / social
     }
 
@@ -161,6 +175,11 @@
             case 'quiet':
                 // 纸面模式下的浏览器 / 学习。记，但不计分心，也不打扰。
                 // 阈值给 light：它本来就只是「留个痕迹」，等 60 秒没有意义
+                return { threshold: light, counted: false, level: 'light' };
+            case 'app':
+                // 规则表认不出用途的软件。只记录，不判断好坏——
+                // 把「不知道是什么」当成走神，是冤枉；当成没事，是漏报。
+                // 两个都不做，只留事实
                 return { threshold: light, counted: false, level: 'light' };
             case 'away':
                 // 2026-11-21 从「不计数」改成「计数」：纸面模式关着的时候，
@@ -233,6 +252,9 @@
             const what = site || page;
             return what ? `在 ${where}：${what}（用途不明）` : '在浏览器（用途不明）';
         }
+        // 认不出用途的软件。同样只写应用名，不写窗口标题——
+        // 标题里可能是文件名、聊天对象、文档名，没理由为了「记全」把那些存下来
+        if (type === 'app') return `在 ${where} 里（用途不明）`;
         // fun / social
         if (site) return `在 ${where} 看 ${site}`;
         if (page) return `在 ${where}：${page}`;
@@ -369,6 +391,24 @@
         return a === 'ai-focus' || a === 'electron';
     }
 
+    /**
+     * Windows 自己的界面组件。它们会成为「前台窗口」，但不是用户在用的软件：
+     * 点开始菜单、按 Win 搜索、切输入法、锁屏，都会短暂抢到前台。
+     *
+     * 不排掉的话，「认不出的软件也记一条」这条规则会把它们全记下来，
+     * 一份专注记录里混进十几条「在 SearchHost 里（用途不明）」。
+     * 只排这些不可见的宿主，资源管理器、任务管理器这些真软件照记
+     */
+    const SHELL_NOISE = new Set([
+        'searchhost', 'searchapp', 'startmenuexperiencehost', 'shellexperiencehost',
+        'textinputhost', 'lockapp', 'applicationframehost', 'sihost', 'dwm', 'ctfmon',
+    ]);
+
+    function isShellNoise(app) {
+        const a = String(app || '').toLowerCase().replace(/\.exe$/, '');
+        return SHELL_NOISE.has(a);
+    }
+
     /** AI 补判的缓存键。形状和主进程 lib/appbrain.js 的 appKey 一致 */
     function appUseKey(meta) {
         return String(meta.product || '').toLowerCase() + '|' + String(meta.company || '').toLowerCase();
@@ -433,7 +473,9 @@
             // 前台是浏览器，但屏幕上是应用 → 不算在看浏览器。
             // 这条和「前台就是自己」是两回事：那个看焦点，这个看遮挡
             const covered = isCovered(fg);
-            const selfFront = isSelfApp(appFull) || (!appFull && !title) || covered;
+            // 系统自己的界面组件（开始菜单、搜索、输入法）当成「不在用别的软件」
+            const selfFront = isSelfApp(appFull) || isShellNoise(appFull)
+                || (!appFull && !title) || covered;
 
             let category0 = (window.AppRules && window.AppRules.categorize)
                 ? window.AppRules.categorize(appFull, title, meta)
@@ -575,7 +617,7 @@
                 // 界面和报告靠 kind 决定要不要把它算成「分心」。
                 // quiet（纸面模式）沿用 study/browser，只为不把数据词表搅乱——
                 // 「不计」这件事由 counted 表达，不由 kind 表达
-                const kindOf = { study: 'study', browser: 'browser' };
+                const kindOf = { study: 'study', browser: 'browser', app: 'app' };
                 const kind = kindOf[type]
                     || (type === 'quiet' ? (category === 'study' ? 'study' : 'browser') : 'switch');
                 const ev = push({

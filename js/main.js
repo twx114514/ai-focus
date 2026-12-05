@@ -5178,7 +5178,7 @@ function renderDistractionLog() {
             : '';
         // 归因按钮只给计入的那些：问「这次为什么走神」，前提是它算一次走神
         const why = dim
-            ? `<span class="log-mute">${T('未计入')}</span>`
+            ? `<span class="log-mute">${d.kind === 'binge' ? T('连续') : T('未计入')}</span>`
             : (d.why
                 ? `<button class="log-why is-set" onclick="askDistractionWhy('${d.id}')"
                            title="标过了，点一下可以改">${escapeHTML(d.why)}</button>`
@@ -5200,8 +5200,8 @@ function renderDistractionLog() {
     // 未计入的只铺最近 4 条：它们是「备查」，不是主角，铺满会把真正要看的
     // 那几条挤下去
     const quiet = neutral
-        ? `<p class="log-sub">${T('未计入 · {n} 条（纸面模式、学习、浏览器中性页）', { n: neutral })}</p>`
-            + all.filter((d) => d.counted === false).slice(-4).reverse()
+        ? `<p class="log-sub">${T('未计入 · {n} 条（学习 / 中性网页 / 用途不明的软件 / 连续刷）', { n: neutral })}</p>`
+            + all.filter((d) => d.counted === false).slice(-6).reverse()
                 .map((d) => one(d, true)).join('')
         : '';
 
