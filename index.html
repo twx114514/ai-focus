@@ -359,6 +359,22 @@
                     发给你自己配的大模型：网页发域名和标题，软件发产品名。同一个站只问一次，没配 Key 不发请求。
                 </p>
 
+                <!-- AI 判出来的「娱乐」算不算分心（2026-12-05）。
+                     模型是看产品名猜的，猜错就扣分；三档把选择权交给用户 -->
+                <div class="vol-row" style="margin-top:12px;">
+                    <span class="vol-label">AI 判为娱乐的软件</span>
+                    <select id="set-ai-fun-mode" class="guofeng-select"
+                            style="flex:1;min-width:0;max-width:340px;margin:0;height:34px;padding:0 8px;font-size:13px;"
+                            onchange="onAiFunModeChange(this)">
+                        <option value="label">只标注，不计入分心</option>
+                        <option value="ask">提醒我，由我决定</option>
+                        <option value="count">直接计入分心</option>
+                    </select>
+                </div>
+                <p class="paper-hint" id="ai-fun-hint" style="margin-left:0;margin-top:6px;">
+                    三种都写进记录，区别只在算不算一次分心。
+                </p>
+
                 <p style="font-size:12px;color:#999;margin-top:10px;">
                     只收域名、标题、停留秒数，不收正文和输入框内容。
                 </p>

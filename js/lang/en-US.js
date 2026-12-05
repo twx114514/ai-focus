@@ -532,6 +532,27 @@ window.I18N_EN = {
     "样本不足": "Not enough data",
     "还没有记录": "No records yet",
     "（{n} 分钟）": "({n} min)",
+
+    // ---- AI 判为娱乐的三档处置（2026-12-05）----
+    "AI 判为娱乐的软件": "Apps the AI flags as entertainment",
+    "只标注，不计入分心": "Label only, not counted",
+    "提醒我，由我决定": "Ask me each time",
+    "直接计入分心": "Count as a distraction",
+    "三种都写进记录，区别只在算不算一次分心。":
+        "All three still write the entry; they differ only in whether it counts as a distraction.",
+    "只标注「（AI 判为娱乐）」，不计入分心。模型猜错的代价最小。":
+        "Only label it \"(AI says entertainment)\", never counted. A wrong guess costs you nothing.",
+    "记下来，同时弹一条问你算不算。你点了才算——不回答就一直按不计入算。":
+        "Log it and ask you whether it counts. It only counts if you say so; silence means not counted.",
+    "直接计入分心，会弹窗、闪红。模型看产品名猜错时会多算一次。":
+        "Count it right away — alert and flash. A wrong guess by the model adds a distraction.",
+    "AI 觉得你在用 {app} 娱乐（{dur}）。算一次分心吗？":
+        "The AI thinks you were using {app} for fun ({dur}). Count it as a distraction?",
+    "等你决定 · {n} 条": "Waiting for you · {n} entries",
+    "算": "Count it",
+    "不算": "Don't count",
+    "已计入分心": "Counted as a distraction",
+    "已标记为不计入": "Marked as not counted",
     "（近 7 天 {n} 次）": "({n} in 7 days)",
     "这些数字全部由本地会话记录算出，没有任何一项是估的。想核对：点上面的「导出 CSV」，每一场专注对应一行。": "Every number here is computed from the local session log — nothing is estimated. To check, hit Export CSV above: one row per session.",
     "中断率偏高，先把单次时长压到 15 分钟试试，别硬撑 25。": "Abort rate is high. Try 15-minute sessions before pushing 25.",

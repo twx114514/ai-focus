@@ -1263,6 +1263,9 @@ function finishPomodoro(aborted) {
     if (!isFocusing) return;
 
     clearPauseAlert();          // 这一场结束了，暂停提醒不该留到下一场
+    // AI 的问句同理。记录还在日志里，那两个按钮仍然能点——
+    // 结束后还飘一条「算不算」，用户会以为程序卡住了
+    clearAiFunBar();
     clearInterval(focusState.timer);
     focusState.timer = null;
     isFocusing = false;
@@ -1567,6 +1570,13 @@ function countDistractions(sessionId) {
 function onFocusDistraction(ev) {
     renderDistractionLog();
     renderDailyStats();
+
+    // 「AI 判为娱乐，算不算？」——这是唯一需要人回答的一类记录。
+    // 先弹条子再 return：它 counted=false，下面那些通道一条都不会走
+    if (ev && ev.aiPending) {
+        refreshAiFunBar();
+        return;
+    }
 
     // 手动记的那一条不打扰。
     //
@@ -5171,25 +5181,35 @@ function renderDistractionLog() {
         const sec = Number(d.seconds) || 0;
         const dur = sec >= 60 ? T('（{n} 分钟）', { n: Math.round(sec / 60) }) : (sec ? T('（{n} 秒）', { n: sec }) : '');
         // detail 里本来就有应用名（「切到 B站」），再补一个「· B站」就成了
-        // 「切到 B站（120 秒）· B站」。只有 detail 里没提到时才补
-        const appLabel = d.app && window.AppRules ? AppRules.label(d.app) : '';
+        // 「切到 B站（120 秒）· B站」。只有 detail 里没提到时才补。
+        // 优先用落库时存下的显示名：进程名是 xinghe、人看到的是「星河影音」，
+        // 拿进程名补就成了「· xinghe」
+        const appLabel = d.appLabel
+            || (d.app && window.AppRules ? AppRules.label(d.app) : '');
         const where = appLabel && String(d.detail || '').indexOf(appLabel) === -1
             ? ` <span style="color:var(--ink-3);">· ${escapeHTML(appLabel)}</span>`
             : '';
-        // 归因按钮只给计入的那些：问「这次为什么走神」，前提是它算一次走神
-        const why = dim
-            ? `<span class="log-mute">${d.kind === 'binge' ? T('连续') : T('未计入')}</span>`
-            : (d.why
-                ? `<button class="log-why is-set" onclick="askDistractionWhy('${d.id}')"
-                           title="标过了，点一下可以改">${escapeHTML(d.why)}</button>`
-                : `<button class="log-why" onclick="askDistractionWhy('${d.id}')"
-                           title="这一步是累了、还是被勾走的">补原因</button>`);
+        // 归因按钮只给计入的那些：问「这次为什么走神」，前提是它算一次走神。
+        // 待确认的那条先给「算 / 不算」——那是比归因更前置的问题
+        const why = d.aiPending
+            ? `<span class="ai-ask">`
+                + `<button class="log-why" onclick="answerAiFun('${d.id}',1)" title="算一次分心">${T('算')}</button>`
+                + `<button class="log-why" onclick="answerAiFun('${d.id}',0)" title="不算，只留记录">${T('不算')}</button>`
+                + `</span>`
+            : dim
+                ? `<span class="log-mute">${d.kind === 'binge' ? T('连续') : T('未计入')}</span>`
+                : (d.why
+                    ? `<button class="log-why is-set" onclick="askDistractionWhy('${d.id}')"
+                               title="标过了，点一下可以改">${escapeHTML(d.why)}</button>`
+                    : `<button class="log-why" onclick="askDistractionWhy('${d.id}')"
+                               title="这一步是累了、还是被勾走的">补原因</button>`);
         return `<div class="log-row${dim ? ' is-mute' : ''}"><span class="log-time">${time}</span>`
             + `<span class="log-detail">${escapeHTML(d.detail || d.kind)}${dur}${where}</span>${why}</div>`;
     };
 
     if (counted.length === 0 && neutral === 0) {
         box.innerHTML = '<p class="empty-tip">今日没有分心记录。保持住。</p>';
+        refreshAiFunBar();
         return;
     }
 
@@ -5198,16 +5218,26 @@ function renderDistractionLog() {
         : `<p class="empty-tip">${T('今日没有计入分心的记录。下面这些照常记着，只是不算走神。')}</p>`;
 
     // 未计入的只铺最近 4 条：它们是「备查」，不是主角，铺满会把真正要看的
-    // 那几条挤下去
-    const quiet = neutral
-        ? `<p class="log-sub">${T('未计入 · {n} 条（学习 / 中性网页 / 用途不明的软件 / 连续刷）', { n: neutral })}</p>`
-            + all.filter((d) => d.counted === false).slice(-6).reverse()
-                .map((d) => one(d, true)).join('')
+    // 那几条挤下去。待确认的排最前面——它们需要人动手，不是备查
+    const quietAll = all.filter((d) => d.counted === false);
+    const pend = quietAll.filter((d) => d.aiPending);
+    const rest = quietAll.filter((d) => !d.aiPending);
+
+    const askBlock = pend.length
+        ? `<p class="log-sub">${T('等你决定 · {n} 条', { n: pend.length })}</p>`
+            + pend.slice(-4).reverse().map((d) => one(d, true)).join('')
         : '';
 
-    box.innerHTML = head + quiet;
+    const quiet = rest.length
+        ? `<p class="log-sub">${T('未计入 · {n} 条（学习 / 中性网页 / 用途不明的软件 / 连续刷）', { n: rest.length })}</p>`
+            + rest.slice(-6).reverse().map((d) => one(d, true)).join('')
+        : '';
+
+    box.innerHTML = head + askBlock + quiet;
 
     renderWhySummary();
+    // 列表和条子是同一条记录的两个出口，别让它们各说各的
+    refreshAiFunBar();
 }
 
 /**
@@ -6713,6 +6743,97 @@ function initSiteAi() {
     syncSiteAiUI();
 }
 
+// ---------------------------------------------------------------------------
+// AI 判为娱乐：标注 / 问我 / 直接计入（2026-12-05）
+//
+// 三档的差别只在「算不算一次分心」，记录本身三档都写。所以这里管两件事：
+//   ① 设置里的下拉框
+//   ② ask 档那条不自动消失的问句（和「暂停太久」同一套条子）
+// ---------------------------------------------------------------------------
+const AI_FUN_HINT = {
+    label: '只标注「（AI 判为娱乐）」，不计入分心。模型猜错的代价最小。',
+    ask: '记下来，同时弹一条问你算不算。你点了才算——不回答就一直按不计入算。',
+    count: '直接计入分心，会弹窗、闪红。模型看产品名猜错时会多算一次。',
+};
+
+function syncAiFunModeUI() {
+    const v = Store.settings.aiFunMode === 'count' ? 'count'
+        : (Store.settings.aiFunMode === 'ask' ? 'ask' : 'label');
+    const sel = document.getElementById('set-ai-fun-mode');
+    if (sel) sel.value = v;
+    const hint = document.getElementById('ai-fun-hint');
+    if (hint) hint.textContent = T(AI_FUN_HINT[v]);
+}
+
+function onAiFunModeChange(el) {
+    const v = el && el.value === 'count' ? 'count'
+        : (el && el.value === 'ask' ? 'ask' : 'label');
+    Store.settings.aiFunMode = v;
+    Store.save();
+    syncAiFunModeUI();
+
+    // 切到「只标注」时把还挂着的问句撤掉：那个问题已经没有意义了
+    if (v !== 'ask') clearAiFunBar();
+    else refreshAiFunBar();
+}
+
+/**
+ * 画 / 撤 ask 档那条问句。
+ *
+ * 不自动消失：它是二选一的动作，自动消失等于把选项一起收走
+ * （和 pause-alert-bar 同一个理由）。
+ */
+function refreshAiFunBar() {
+    const old = document.getElementById('ai-fun-bar');
+    if (old) old.remove();
+
+    if (Store.settings.aiFunMode !== 'ask') return;
+
+    const pending = Store.data.distractions
+        .filter((d) => d.aiPending && d.day === Store.todayKey())
+        .slice(-1)[0];
+    if (!pending) return;
+
+    const where = pending.appLabel
+        || (pending.app && window.AppRules ? AppRules.label(pending.app) : '')
+        || '某个软件';
+    const sec = Number(pending.seconds) || 0;
+    const dur = sec >= 60 ? T('{n} 分钟', { n: Math.round(sec / 60) }) : T('{n} 秒', { n: sec });
+
+    const bar = document.createElement('div');
+    bar.id = 'ai-fun-bar';
+    bar.className = 'pause-alert-bar';
+    bar.innerHTML = `<span class="pause-alert-text">${
+        T('AI 觉得你在用 {app} 娱乐（{dur}）。算一次分心吗？', {
+            app: `<b>${escapeHTML(where)}</b>`, dur,
+        })
+    }</span>`
+        + `<button type="button" class="mini-btn" onclick="answerAiFun('${pending.id}',1)">${T('算')}</button>`
+        + `<button type="button" class="mini-btn" onclick="answerAiFun('${pending.id}',0)">${T('不算')}</button>`;
+    document.body.appendChild(bar);
+}
+
+function clearAiFunBar() {
+    const bar = document.getElementById('ai-fun-bar');
+    if (bar) bar.remove();
+}
+
+/**
+ * 回答「算不算」。记录行里那两个按钮也走这里。
+ *
+ * @param {string} id
+ * @param {number|boolean} count 1/true = 计入
+ */
+function answerAiFun(id, count) {
+    const ev = Store.resolveAiFun(id, Boolean(count));
+    if (!ev) { refreshAiFunBar(); return; }
+
+    renderDistractionLog();
+    renderDailyStats();
+    refreshAiFunBar();
+    toast(count ? T('已计入分心') : T('已标记为不计入'));
+}
+
 /** 播放方式：单曲 / 列表 / 顺序停 / 随机 */
 function onSoundPlayModeChange(sel) {
     const mode = sel.value;
@@ -7646,6 +7767,7 @@ function syncSettingsUI() {
     check('set-sedentary', s.sedentaryWarn !== false);
     set('set-light', s.lightDistractSec);
     set('set-heavy', s.heavyDistractSec);
+    syncAiFunModeUI();
     syncAwayHint();
     // 三条音量。老存档没有这些字段时回填默认值——
     // 注意不能把 undefined 当 0，那等于一升级就把人变成静音

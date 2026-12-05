@@ -192,6 +192,28 @@
         }
     }
 
+    /**
+     * AI 判为娱乐的那条记录，算不算一次分心。
+     *
+     * 抽成独立函数不是为了好看：三档的分叉塞在 tick 里，就只能靠注入前台
+     * 采样去间接验，那种测法一改结构就散。这里输入输出都是纯值，能直接测。
+     *
+     * @param {boolean} aiFun  AI 是否判为娱乐
+     * @param {string} type    classify 的结果
+     * @param {object} pol     policy 的结果
+     * @param {string} mode    label | ask | count
+     * @returns {{counted:boolean, pending:boolean}}
+     */
+    function aiCount(aiFun, type, pol, mode) {
+        const base = { counted: Boolean(pol && pol.counted), pending: false };
+        // 只有「规则表认不出、AI 补判为娱乐」这一类才走这三档。
+        // 关键词表确证的娱乐（B站、Steam）不受影响——那是硬事实，不该问
+        if (!aiFun || type !== 'app') return base;
+        if (mode === 'count') return { counted: true, pending: false };
+        if (mode === 'ask') return { counted: false, pending: true };
+        return { counted: false, pending: false };   // label
+    }
+
     /** 离开多久才算一次分心。界面上的说明文字要用它，别写死 5 分钟 */
     function awayThreshold(cfg) {
         const heavy = Math.max(5, Number(cfg && cfg.heavyDistractSec) || 60);
@@ -466,6 +488,7 @@
             }
             if (!state.running) return;
 
+            const cfg = Store.settings;
             const fg = latestFg();
             const appFull = fg.app || '';
             const title = fg.title || '';
@@ -489,17 +512,23 @@
             // 只在前三层都判不出（other）、且拿得到产品名时才走。发出去的是
             // 产品名 / 厂商 / 文件描述，不发窗口标题——标题里有文件名和聊天对象名。
             //
-            // 结论只可能是 study：模型不被允许答 fun（那会进分心次数，等于扣分）。
-            // 所以这一层只能让记录更完整，不能凭空多出一次分心。
+            // 结论可能是 study 或 fun。fun 不直接改分类，而是走下面的三档设置
+            // （只标注 / 问我 / 直接计入），所以模型判错最多多一条标注，
+            // 要不要扣分由用户决定。
             //
             // 异步、不 await。命中缓存立刻生效；没命中就发一次请求，结果进 appUse，
             // 下一轮 tick 才用得上。让 5 秒一轮的判定等一次网络往返，代价不划算。
             const rawCategory = category0;
-            // AI 补判出来的「娱乐」只当标签用，不改分类。
+            // AI 补判出来的「娱乐」怎么处置，由设置里的三档决定：
+            //   label —— 只标注，不计分心（默认）
+            //   ask   —— 记下来并问一句，用户点了才算
+            //   count —— 直接计入
             //
-            // 改了分类就会走进 fun 那条路：计入分心次数、弹窗、闪红。
-            // 那是拿模型的猜测扣用户的分，和「宁可漏报，不可错记」相冲。
-            // 已知的播放器 / 游戏平台由关键词表定性并计数，长尾软件只标注
+            // 无论哪一档，都不改 category：改了就会走 fun 那条完整路径
+            // （计次、弹窗、闪红），而 aiFun 这条路能把「模型的猜测」和
+            // 「关键词表的确证」分开——用户回头能看出这次分心是猜出来的
+            const aiMode = cfg.aiFunMode === 'count' ? 'count'
+                : (cfg.aiFunMode === 'ask' ? 'ask' : 'label');
             let aiFun = false;
             if (category0 === 'other' && meta && meta.product) {
                 const akey = appUseKey(meta);
@@ -566,7 +595,6 @@
                 }
             }
 
-            const cfg = Store.settings;
             const type = classify({
                 idleSec, category, selfFront,
                 paperMode: state.paperMode, cfg,
@@ -575,6 +603,7 @@
             state.lastDecision = {
                 at: Date.now(), type, idleSec, app: appFull, title,
                 category, category0, rawCategory, site, selfFront, meta,
+                aiFun, aiMode,
                 cover: Number(fg.cover) || 0,
                 centerHit: Boolean(fg.centerHit),
                 screenShare: Number(fg.screenShare) || 0,
@@ -621,6 +650,12 @@
             const dur = Math.max(0, Math.round((Date.now() - state.segStart) / 1000));
             const pol = policy(type, cfg);
 
+            // AI 判为娱乐时的计数口径。三档只在这里分叉，其余判定完全一致，
+            // 所以切档不需要重跑分类，也不会影响「什么时候记」
+            const aiDec = aiCount(aiFun, type, pol, aiMode);
+            let counted = aiDec.counted;
+            let aiPending = aiDec.pending;
+
             if (!state.segEventId) {
                 if (dur < pol.threshold) return;   // 还没到阈值，先不记
                 // kind：学习类记 study、浏览器记 browser、娱乐社交记 switch。
@@ -632,11 +667,12 @@
                     || (type === 'quiet' ? (category === 'study' ? 'study' : 'browser') : 'switch');
                 const ev = push({
                     kind,
-                    counted: pol.counted,
+                    counted,
+                    aiPending,
                     level: pol.level,
                     detail: describe(type, { app: appFull, title, idleSec, label, category, site, aiFun }),
                     seconds: dur,
-                    app: appFull, appTitle: title, category, site,
+                    app: appFull, appTitle: title, appLabel: label, category, site,
                 });
                 state.segEventId = ev ? ev.id : null;
                 return;
@@ -651,7 +687,7 @@
                 if (Store.touchDistraction) Store.touchDistraction(state.segEventId, dur);
 
                 // 人一直没回来 → 等到重度线再喊一次。只喊一次，不能每 5 秒喊一次
-                if (pol.counted && !state.segEscalated && dur >= escalateSec(cfg)) {
+                if (counted && !state.segEscalated && dur >= escalateSec(cfg)) {
                     state.segEscalated = true;
                     const ev = Store.escalateDistraction
                         ? Store.escalateDistraction(state.segEventId, dur)
@@ -759,7 +795,7 @@
 
     global.Monitor = {
         start, stop, manual, suspend, setPaperMode, resetAppUse, lastForeground,
-        classify, policy, awayThreshold, escalateSec, describe,
+        classify, policy, awayThreshold, escalateSec, describe, aiCount,
         // 下划线开头 = 内部接口。验证脚本要按固定节奏驱动判定，
         // 页面代码不应该调它（正常路径靠 start 里的定时器）
         _tick: tick,

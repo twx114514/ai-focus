@@ -1974,6 +1974,25 @@ button[disabled]:hover {
     cursor: pointer;
 }
 
+/* 「算 / 不算」两个按钮。待确认的那条虽然压在未计入区里，
+   但它是唯一要动手的，按钮不能跟着压暗（is-mute 只改文字色） */
+.ai-ask {
+    flex: 0 0 auto;
+    display: inline-flex;
+    gap: 4px;
+}
+
+.ai-ask .log-why {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+/* 两条底部横幅可能同时出现（暂停太久 + AI 问句）。错开一层，
+   否则叠在一起，上面那条的按钮点不到 */
+#ai-fun-bar {
+    bottom: 78px;
+}
+
 /* 未计入分心的记录（纸面模式、学习、浏览器中性页）。
    要看得见，但一眼能和真正要复盘的那几条分开——所以压暗，不加按钮 */
 .log-row.is-mute {

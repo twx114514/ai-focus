@@ -830,4 +830,9 @@ app.whenReady().then(async () => {
     fs.writeFileSync(path.join(__dirname, 'check-monitor.log'), out.join('\n'), 'utf8');
     console.log(out.join('\n'));
     app.exit(fail === 0 ? 0 : 1);
+}).catch((e) => {
+    // 没有这个 catch，场景里任何一个 js() 抛错都会变成「进程挂着不退」——
+    // 全量跑的时候表现为某一份永远不结束，看不出是哪一步挂的
+    console.error('THREW → ' + ((e && e.stack) || e));
+    app.exit(2);
 });

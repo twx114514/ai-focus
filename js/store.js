@@ -62,6 +62,16 @@
                 // AI 判站：规则表认不出的站点交给大模型判一次。
                 // 没配 Key 时主进程不会发任何请求，所以默认开着也不花钱
                 aiSiteClassify: true,
+                // AI 判出来的「娱乐」怎么处置（2026-12-05 加）。
+                //
+                // 三档，差别只在「算不算一次分心」，记录本身三档都写：
+                //   label —— 只标注「（AI 判为娱乐）」，不计入分心（默认）
+                //   ask   —— 记下来，同时弹一条问你「算吗」，你点了才算
+                //   count —— 直接计入分心，弹窗、闪红、进次数
+                //
+                // 默认 label 的理由：模型是看产品名猜的，猜错一次就扣一次分，
+                // 而用户没法解释「为什么这次多了一次分心」。要更严就自己切
+                aiFunMode: 'label',
                 soundPlayMode: 'list',  // single | list | once | shuffle
                 mode: 'normal',         // normal | strict | gentle（第 157、158 项）
                 // 三条音量，都是 0~1。2026-12-04 起开关全部并进滑块：
@@ -343,7 +353,8 @@
     // 分心事件（这是"真数据"和原来随机数的分界线）
     // -----------------------------------------------------------------------
     function addDistraction({ sessionId = null, kind = 'switch', detail = '', seconds = 0,
-        app = '', appTitle = '', category = '', site = '', counted, level } = {}) {
+        app = '', appTitle = '', appLabel = '', category = '', site = '',
+        counted, level, aiPending } = {}) {
         // 只有「真的走神」才计入 session.distractions。
         // idle（离开电脑前）、study（切到 Word/PDF 学习）、quiet（前台是自己在看纸）
         // 这三类只是记录，不往「分心次数」里加——把纸质工作和查资料算成污点，
@@ -369,16 +380,53 @@
             // 界面要能接受"只知道切走了、不知道去哪"这种记录
             app: String(app || '').slice(0, 60),
             appTitle: String(appTitle || '').slice(0, 120),
+            // 给人看的软件名（「星河影音」），和进程名（xinghe）分开存。
+            // 不存它，界面只能拿进程名兜底，记录里就会冒出「· xinghe」
+            appLabel: String(appLabel || '').slice(0, 60),
             category: String(category || ''),
             // 具体网站（只有装网页哨兵、且当时在浏览器里才有）。
             // 有它，「分心去了 Edge」才能写成「分心去了 bilibili.com」
             site: String(site || '').slice(0, 80),
         };
+        // 「AI 判为娱乐，等你决定算不算」。有这个标记的记录 counted 一定是
+        // false，等 resolveAiFun 回答。不写成 counted 的三态：界面上到处是
+        // counted === false 的判断，多一个中间值会把那些地方全弄错
+        if (aiPending) ev.aiPending = true;
         data.distractions.push(ev);
 
         const s = sessionId && data.sessions.find((x) => x.id === sessionId);
         if (s && isCounted) s.distractions += 1;
 
+        save();
+        return ev;
+    }
+
+    /**
+     * 回答「AI 判为娱乐，算不算分心」。
+     *
+     * @param {string} id
+     * @param {boolean} count  true = 计入，false = 不算
+     * @returns {object|null} 答过 / 不是待定记录时返回 null
+     *
+     * 为什么要有：ask 模式下记录先生成（counted=false），人再决定。
+     * 决定之前它已经写进日志了——不给这条回头路，用户只有「提前关掉 AI」
+     * 和「忍着被扣分」两个选择。
+     */
+    function resolveAiFun(id, count) {
+        const ev = data.distractions.find((x) => x.id === id);
+        if (!ev || !ev.aiPending) return null;
+
+        delete ev.aiPending;
+        const want = Boolean(count);
+        if (want !== ev.counted) {
+            ev.counted = want;
+            const s = ev.sessionId && data.sessions.find((x) => x.id === ev.sessionId);
+            if (s) {
+                s.distractions += want ? 1 : -1;
+                // 老存档、导入的会话没有准确的起点，减不到负数
+                if (s.distractions < 0) s.distractions = 0;
+            }
+        }
         save();
         return ev;
     }
@@ -1769,7 +1817,7 @@
     global.Store = {
         load, save, uid, dayKey, todayKey,
         startSession, endSession, addDistraction, touchDistraction, escalateDistraction,
-        setDistractionWhy, distractionReasons, DISTRACT_WHY,
+        setDistractionWhy, distractionReasons, DISTRACT_WHY, resolveAiFun,
         addTask, updateTask, removeTask, taskTree,
         statsOfDay, statsRange, sessionsOfDay,
         topPlaces, peakHours, subjectBreakdown, fragmentStats, weekReport, weekLine,
