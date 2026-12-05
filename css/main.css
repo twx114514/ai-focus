@@ -1987,10 +1987,69 @@ button[disabled]:hover {
     border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
 }
 
-/* 两条底部横幅可能同时出现（暂停太久 + AI 问句）。错开一层，
-   否则叠在一起，上面那条的按钮点不到 */
-#ai-fun-bar {
-    bottom: 78px;
+/* AI 判为娱乐时的问句弹窗。
+   刻意不做模态：没有遮罩，底下的「暂停 / 结束这一场」照常能点——
+   一条待确认的问题不该把人锁在界面里。位置在表盘上方，
+   避开正中间那个正在走的计时 */
+.ai-ask-bar {
+    position: fixed;
+    top: 15%;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 88;
+    width: min(430px, calc(100vw - 48px));
+    padding: 14px 18px 15px;
+    border-radius: 10px;
+    background: var(--card);
+    border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line));
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.18);
+    font-size: 13.5px;
+    line-height: 1.7;
+    color: var(--ink-1);
+}
+
+.ai-ask-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--accent);
+    margin-bottom: 4px;
+    padding-right: 20px;
+}
+
+.ai-ask-body b {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.ai-ask-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.ai-ask-primary {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+    color: var(--accent);
+}
+
+.ai-ask-x {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    width: 22px;
+    height: 22px;
+    border: 0;
+    background: transparent;
+    color: var(--ink-3);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    border-radius: 4px;
+}
+
+.ai-ask-x:hover {
+    color: var(--ink-1);
+    background: color-mix(in srgb, var(--ink-3) 14%, transparent);
 }
 
 /* 未计入分心的记录（纸面模式、学习、浏览器中性页）。

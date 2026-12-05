@@ -99,6 +99,18 @@ app.whenReady().then(async () => {
     await wait(700);
     await shot('aifun-2-ask.png');
 
+    // 3. 首页（专注页）：弹窗会不会压住正在走的计时
+    await js(`(function(){
+        var nav = [].slice.call(document.querySelectorAll('.nav-btn')).find(function(b){
+            return (b.getAttribute('onclick') || '').indexOf('tab-module1') >= 0;
+        });
+        if (nav) nav.click();
+        if (typeof refreshAiFunBar === 'function') refreshAiFunBar();
+        return 1;
+    })()`);
+    await wait(600);
+    await shot('aifun-3-focus.png');
+
     console.log('OK');
     app.exit(0);
 }).catch((e) => { console.error('THREW', e && (e.stack || e)); app.exit(2); });

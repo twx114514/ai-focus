@@ -546,8 +546,12 @@ window.I18N_EN = {
         "Log it and ask you whether it counts. It only counts if you say so; silence means not counted.",
     "直接计入分心，会弹窗、闪红。模型看产品名猜错时会多算一次。":
         "Count it right away — alert and flash. A wrong guess by the model adds a distraction.",
-    "AI 觉得你在用 {app} 娱乐（{dur}）。算一次分心吗？":
-        "The AI thinks you were using {app} for fun ({dur}). Count it as a distraction?",
+    "AI 判为娱乐，等你决定": "AI says entertainment — your call",
+    "你在 {app} 待了 {dur}。算一次分心吗？":
+        "You spent {dur} in {app}. Count it as a distraction?",
+    "你在 {app} 待了 {dur}。算一次分心吗？点开应用选「算」或「不算」。":
+        "You spent {dur} in {app}. Count it as a distraction? Open the app and pick Count or Don't count.",
+    "先不决定，留在记录里": "Decide later, keep it in the log",
     "等你决定 · {n} 条": "Waiting for you · {n} entries",
     "算": "Count it",
     "不算": "Don't count",

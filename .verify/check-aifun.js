@@ -194,7 +194,9 @@ app.whenReady().then(async () => {
             askButtons: box ? box.querySelectorAll('.ai-ask .log-why').length : 0,
             barShown: !!bar,
             barText: bar ? bar.textContent : '',
-            barButtons: bar ? bar.querySelectorAll('button').length : 0,
+            barButtons: bar ? bar.querySelectorAll('.ai-ask-actions .mini-btn').length : 0,
+            hasClose: !!(bar && bar.querySelector('.ai-ask-x')),
+            title: bar ? (bar.querySelector('.ai-ask-title') || {}).textContent : '',
         };
     })()`);
     ok('ask 档生成一条待确认记录', ui.askButtons === 2, String(ui.askButtons));
@@ -203,6 +205,8 @@ app.whenReady().then(async () => {
     ok('问句里写清了是哪个软件和多久', /星河影音/.test(ui.barText) && /2 分钟|120 秒/.test(ui.barText),
         ui.barText.slice(0, 60));
     ok('问句有两个选项', ui.barButtons === 2, String(ui.barButtons));
+    ok('问句有标题，不只是正文', /等你决定/.test(ui.title || ''), ui.title);
+    ok('问句带「稍后再说」的关闭键', ui.hasClose === true);
 
     const afterAnswer = await js(`(function(){
         answerAiFun(${JSON.stringify(ui.id)}, 1);
@@ -243,7 +247,73 @@ app.whenReady().then(async () => {
         return 1;
     })()`);
 
-    // ---------- E. 源码断言：别让注释和实现走岔 ----------
+    // ---------- E. 提醒通道：提示音 + 后台通知 + 收起 ----------
+    //
+    // 用户的原话：「自己决定时给个弹窗加提示音啊，不然怎么看得到」。
+    // 被判为娱乐时人正待在那个软件里（播放器全屏、游戏全屏），
+    // 应用窗口在后台，光画个弹窗等于没提醒
+    const notify = await js(`(function(){
+        window.__chimes = 0;
+        if (window.Sound) Sound.alert = function(){ window.__chimes++; };
+
+        // 假装应用在后台：这条分支才是真实场景
+        window.__origHasFocus = document.hasFocus;
+        document.hasFocus = function(){ return false; };
+
+        window.__notes = [];
+        window.__realNotif = window.Notification;
+        window.Notification = function(title, opts){
+            window.__notes.push({ title: title, body: (opts && opts.body) || '' });
+        };
+        window.Notification.permission = 'granted';
+
+        Store.settings.aiFunMode = 'ask';
+        Store.settings.notifyDesktop = true;
+        Store.settings.notifyFlash = true;
+        Store.save();
+
+        var ev = Store.addDistraction({
+            sessionId: null, kind: 'app', counted: false, aiPending: true,
+            detail: '在 星河影音 里（AI 判为娱乐）', seconds: 120,
+            app: 'xinghe', appLabel: '星河影音', category: 'other',
+        });
+        onFocusDistraction(ev);
+
+        return {
+            id: ev.id,
+            chimes: window.__chimes,
+            notes: window.__notes,
+            bar: !!document.getElementById('ai-fun-bar'),
+        };
+    })()`);
+    ok('ask 档会响一声提示音', notify.chimes === 1, String(notify.chimes));
+    ok('窗口在后台时发系统通知', notify.notes.length === 1, String(notify.notes.length));
+    ok('通知里写清是哪个软件、多久', /星河影音/.test(notify.notes[0] ? notify.notes[0].body : '')
+        && /2 分钟|120 秒/.test(notify.notes[0] ? notify.notes[0].body : ''),
+        notify.notes[0] ? notify.notes[0].body : '—');
+    ok('通知里直接给出两个选项的提示', /算/.test(notify.notes[0] ? notify.notes[0].body : ''));
+    ok('通知标题说清在等什么', /等你决定/.test(notify.notes[0] ? notify.notes[0].title : ''),
+        notify.notes[0] ? notify.notes[0].title : '—');
+    ok('弹窗同时在（回来能看见）', notify.bar === true);
+
+    const muted = await js(`(function(){
+        dismissAiFunBar();
+        var gone = !document.getElementById('ai-fun-bar');
+        // 再刷一次列表，不能又冒出来
+        renderDistractionLog();
+        refreshAiFunBar();
+        var back = !!document.getElementById('ai-fun-bar');
+        var ev = Store.data.distractions.filter(function(d){ return d.id === ${JSON.stringify('__PLACEHOLDER__')}; })[0];
+        var still = Store.data.distractions.filter(function(d){ return d.aiPending; }).length;
+        document.hasFocus = window.__origHasFocus;
+        window.Notification = window.__realNotif;
+        return { gone: gone, back: back, stillPending: still };
+    })()`.replace('__PLACEHOLDER__', notify.id));
+    ok('点 × 能收起弹窗', muted.gone === true);
+    ok('收起后刷新列表不会又弹出来', muted.back === false);
+    ok('收起不等于替用户决定，记录仍然待确认', muted.stillPending >= 1, String(muted.stillPending));
+
+    // ---------- F. 源码断言：别让注释和实现走岔 ----------
     const storeSrc = fs.readFileSync(path.join(ROOT, 'js', 'store.js'), 'utf8');
     const monSrc = fs.readFileSync(path.join(ROOT, 'js', 'monitor.js'), 'utf8');
     const mainSrc = fs.readFileSync(path.join(ROOT, 'js', 'main.js'), 'utf8');

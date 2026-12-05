@@ -1572,8 +1572,9 @@ function onFocusDistraction(ev) {
     renderDailyStats();
 
     // 「AI 判为娱乐，算不算？」——这是唯一需要人回答的一类记录。
-    // 先弹条子再 return：它 counted=false，下面那些通道一条都不会走
+    // 先响一声、弹出来，再 return：它 counted=false，下面那些通道一条都不会走
     if (ev && ev.aiPending) {
+        notifyAiFun(ev);
         refreshAiFunBar();
         return;
     }
@@ -6777,11 +6778,69 @@ function onAiFunModeChange(el) {
     else refreshAiFunBar();
 }
 
+// 被用户按 × 收起的（这一场不再弹）。只影响弹窗，记录仍然待确认
+const aiFunMuted = new Set();
+// 已经响过 / 发过通知的。同一个 id 只打扰一次
+const aiFunNotified = new Set();
+
 /**
- * 画 / 撤 ask 档那条问句。
+ * ask 档的提醒：一声提示音 + 后台时补系统通知和任务栏闪烁。
  *
- * 不自动消失：它是二选一的动作，自动消失等于把选项一起收走
- * （和 pause-alert-bar 同一个理由）。
+ * 为什么光有那个弹窗不够：被判为娱乐的时候，人正在那个软件里
+ * （播放器全屏、游戏全屏），应用窗口在后台，画什么都看不见。
+ * 这条提醒的价值全在「他不在看应用」的那几秒。
+ *
+ * 静音（提示音量 0）时不响，但通知和闪烁照旧——那两条不依赖声卡。
+ */
+function notifyAiFun(ev) {
+    if (!ev || !ev.aiPending) return;
+    if (aiFunNotified.has(ev.id)) return;
+    if (aiFunNotified.size > 200) aiFunNotified.clear();
+    aiFunNotified.add(ev.id);
+
+    // 1. 提示音。和分心那两声共用音量，0 就是关（alert 自己判）
+    if (window.Sound && typeof Sound.alert === 'function') {
+        try { Sound.alert(); } catch (e) { /* 没声卡就靠后面两条 */ }
+    }
+
+    // 2. 窗口在后台：系统通知 + 任务栏闪烁
+    if (document.hasFocus()) return;
+
+    if (Store.settings.notifyFlash !== false && window.host && window.host.setFlash) {
+        window.host.setFlash(true).catch(() => { });
+    }
+    if (Store.settings.notifyDesktop === false || !('Notification' in window)) return;
+
+    const where = ev.appLabel
+        || (ev.app && window.AppRules ? AppRules.label(ev.app) : '')
+        || '某个软件';
+    const sec = Number(ev.seconds) || 0;
+    const dur = sec >= 60 ? `${Math.round(sec / 60)} 分钟` : `${Math.max(1, sec)} 秒`;
+
+    try {
+        const n = new Notification(T('AI 判为娱乐，等你决定'), {
+            // 通知里把两个选项写出来：用户可能只看到通知、不点开应用，
+            // 至少要让他知道「这里有一件事等我回答」
+            body: T('你在 {app} 待了 {dur}。算一次分心吗？点开应用选「算」或「不算」。',
+                { app: where, dur }),
+            silent: true,   // 提示音刚响过，这里再来一声是二重奏
+            tag: 'ai-fun-' + ev.id,
+            icon: 'build/icon.png',
+        });
+        n.onclick = () => {
+            if (window.host && window.host.focusWindow) window.host.focusWindow().catch(() => { });
+            try { window.focus(); } catch (e) { }
+            try { n.close(); } catch (e) { }
+        };
+    } catch (e) { /* 勿扰模式 / 组策略禁了通知，前面两条还在 */ }
+}
+
+/**
+ * 画 / 撤 ask 档那个弹窗。
+ *
+ * 不自动消失：它是二选一的动作，自动消失等于把选项一起收走。
+ * 但它不是模态：没有遮罩，底下的「暂停 / 结束这一场」还能点——
+ * 一条待确认的问题不该把人锁在界面里。
  */
 function refreshAiFunBar() {
     const old = document.getElementById('ai-fun-bar');
@@ -6790,7 +6849,7 @@ function refreshAiFunBar() {
     if (Store.settings.aiFunMode !== 'ask') return;
 
     const pending = Store.data.distractions
-        .filter((d) => d.aiPending && d.day === Store.todayKey())
+        .filter((d) => d.aiPending && d.day === Store.todayKey() && !aiFunMuted.has(d.id))
         .slice(-1)[0];
     if (!pending) return;
 
@@ -6802,15 +6861,27 @@ function refreshAiFunBar() {
 
     const bar = document.createElement('div');
     bar.id = 'ai-fun-bar';
-    bar.className = 'pause-alert-bar';
-    bar.innerHTML = `<span class="pause-alert-text">${
-        T('AI 觉得你在用 {app} 娱乐（{dur}）。算一次分心吗？', {
+    bar.className = 'ai-ask-bar';
+    bar.setAttribute('data-id', pending.id);
+    bar.innerHTML = `<button type="button" class="ai-ask-x" onclick="dismissAiFunBar()"
+                title="${T('先不决定，留在记录里')}">×</button>`
+        + `<div class="ai-ask-title">${T('AI 判为娱乐，等你决定')}</div>`
+        + `<div class="ai-ask-body">${T('你在 {app} 待了 {dur}。算一次分心吗？', {
             app: `<b>${escapeHTML(where)}</b>`, dur,
-        })
-    }</span>`
-        + `<button type="button" class="mini-btn" onclick="answerAiFun('${pending.id}',1)">${T('算')}</button>`
-        + `<button type="button" class="mini-btn" onclick="answerAiFun('${pending.id}',0)">${T('不算')}</button>`;
+        })}</div>`
+        + `<div class="ai-ask-actions">`
+        + `<button type="button" class="mini-btn ai-ask-primary" onclick="answerAiFun('${pending.id}',1)">${T('算')}</button>`
+        + `<button type="button" class="mini-btn" onclick="answerAiFun('${pending.id}',0)">${T('不算')}</button>`
+        + `</div>`;
     document.body.appendChild(bar);
+}
+
+/** 先不决定：收起弹窗，记录留在「等你决定」里，随时能补答 */
+function dismissAiFunBar() {
+    const bar = document.getElementById('ai-fun-bar');
+    const id = bar && bar.getAttribute('data-id');
+    if (id) aiFunMuted.add(id);
+    if (bar) bar.remove();
 }
 
 function clearAiFunBar() {
