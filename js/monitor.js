@@ -121,8 +121,15 @@
         const awaySec = Math.max(300, heavy * 5);
         const away = idleSec != null && idleSec >= awaySec;
 
-        // 纸面模式：只把娱乐和社交当分心，其余一律放过
-        if (paperMode && category !== 'fun' && category !== 'social') return 'none';
+        // 纸面模式：只把娱乐和社交当分心，其余不计数——但要留记录。
+        //
+        // 原来这里直接 return 'none'，整场专注一条记录都不写。用户看到的
+        // 是「扩展有时长、应用什么都没记、弹窗也没有」，第一反应就是坏了。
+        // 纸面模式的本意是「别把我翻纸质资料算成走神」，不是「别记录」。
+        // 所以改成 quiet：照记，只是 counted=false——不弹窗、不进分心次数。
+        if (paperMode && category !== 'fun' && category !== 'social') {
+            return (category === 'browser' || category === 'study') ? 'quiet' : 'none';
+        }
 
         if (away) {
             // 人不动，但前面放着视频/聊天 → 是「在看」，不是「离开」
@@ -150,6 +157,10 @@
                 // 这种只记一条中性记录——把网课记成「分心」的代价，比漏一次短视频大得多
                 return { threshold: heavy, counted: false, level: 'light' };
             case 'study':
+                return { threshold: light, counted: false, level: 'light' };
+            case 'quiet':
+                // 纸面模式下的浏览器 / 学习。记，但不计分心，也不打扰。
+                // 阈值给 light：它本来就只是「留个痕迹」，等 60 秒没有意义
                 return { threshold: light, counted: false, level: 'light' };
             case 'away':
                 // 2026-11-21 从「不计数」改成「计数」：纸面模式关着的时候，
@@ -192,6 +203,10 @@
             const m = Math.max(1, Math.round((idleSec || 0) / 60));
             return `离开电脑前，未操作 ${m} 分钟`;
         }
+
+        // 纸面模式那条只是「不计分心的记录」，读起来该和普通记录一样，
+        // 不加「纸面模式」四个字——原因在界面的「未计入」标签上，不占这一行
+        if (type === 'quiet') type = category === 'study' ? 'study' : 'browser';
 
         // 能说清「在哪个站」就说清。只写「切到 Chrome」等于把判断推回给用户——
         // 他还得自己回忆那一分钟在干嘛，而这正是这条记录该替他记住的事。
@@ -557,10 +572,14 @@
             if (!state.segEventId) {
                 if (dur < pol.threshold) return;   // 还没到阈值，先不记
                 // kind：学习类记 study、浏览器记 browser、娱乐社交记 switch。
-                // 界面和报告靠 kind 决定要不要把它算成「分心」
+                // 界面和报告靠 kind 决定要不要把它算成「分心」。
+                // quiet（纸面模式）沿用 study/browser，只为不把数据词表搅乱——
+                // 「不计」这件事由 counted 表达，不由 kind 表达
                 const kindOf = { study: 'study', browser: 'browser' };
+                const kind = kindOf[type]
+                    || (type === 'quiet' ? (category === 'study' ? 'study' : 'browser') : 'switch');
                 const ev = push({
-                    kind: kindOf[type] || 'switch',
+                    kind,
                     counted: pol.counted,
                     level: pol.level,
                     detail: describe(type, { app: appFull, title, idleSec, label, category, site }),

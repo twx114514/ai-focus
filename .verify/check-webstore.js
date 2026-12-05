@@ -103,6 +103,39 @@ let threw = '';
 try { webstore.purge(emptyRoot, 14); } catch (e) { threw = e.message; }
 ok('目录不存在时清理不抛', threw === '', threw);
 
+// ---- 十一、同一条重发只收一次 ----
+//
+// 扩展的三个事件可能在同一毫秒决定结算，读到同一份状态，于是同一段观看
+// 被 POST 三遍。实测 42 秒的视频在文件里躺了三条，合并后显示 126 秒
+const dupList = [];
+const same = {
+    kind: 'visit', host: 'bilibili.com', title: '某视频',
+    category: 'play', seconds: 42, at: '2026-12-05T07:00:46.808Z',
+};
+webstore.append(dupList, same);
+webstore.append(dupList, Object.assign({}, same));
+webstore.append(dupList, Object.assign({}, same));
+ok('同一条重发（host+at+秒数全同）只留一条', dupList.length === 1, String(dupList.length));
+
+// 只是秒数不同 = 另一段，不能当成重复
+webstore.append(dupList, Object.assign({}, same, { seconds: 50 }));
+ok('秒数不同算另一段，照收', dupList.length === 2, String(dupList.length));
+
+// 同站不同时刻 = 另一段
+webstore.append(dupList, Object.assign({}, same, { at: '2026-12-05T07:02:00.000Z' }));
+ok('同一站不同时刻照收', dupList.length === 3, String(dupList.length));
+
+// 旧文件里的重复条目：读的时候清掉
+const dupDay = '2026-12-07';
+webstore.save(ROOT, dupDay, [
+    { kind: 'visit', host: 'bilibili.com', title: 'x', category: 'play', seconds: 42, at: '2026-12-05T07:00:46.808Z' },
+    { kind: 'visit', host: 'bilibili.com', title: 'x', category: 'play', seconds: 42, at: '2026-12-05T07:00:46.808Z' },
+    { kind: 'visit', host: 'bilibili.com', title: 'x', category: 'play', seconds: 42, at: '2026-12-05T07:00:46.807Z' },
+]);
+const healed = webstore.load(ROOT, dupDay);
+ok('旧文件里的完全重复条目读出来只剩一条（时长不再翻三倍）',
+    healed.items.length === 1, String(healed.items.length));
+
 // ---- 收尾 ----
 try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (e) { }
 try { fs.rmSync(emptyRoot, { recursive: true, force: true }); } catch (e) { }

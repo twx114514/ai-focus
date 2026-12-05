@@ -249,7 +249,22 @@ async function getConfig() {
 }
 
 /** 把当前这条停留结算掉并发出去 */
-async function flush() {
+// 同一时刻只允许一次结算。
+//
+// 三个事件（切标签、切窗口、标题变）可能在同一毫秒里都决定「该结算了」，
+// 而 getState() 是异步的：三个回调各自读到同一份状态，各自 setState(null)，
+// 于是同一段观看被 POST 三遍。文件里就出现三条一模一样的记录，
+// 桌面端合并后显示 126 秒——用户看到的是「时长翻了三倍」。
+// 后到的直接复用前一次的结果，等锁释放再走
+let flushJob = null;
+
+function flush() {
+  if (flushJob) return flushJob;
+  flushJob = doFlush().finally(() => { flushJob = null; });
+  return flushJob;
+}
+
+async function doFlush() {
   const st = await getState();
   await setState(null);
   if (!st) return;
@@ -477,6 +492,13 @@ chrome.windows.onFocusChanged.addListener(async (winId) => {
     st.tabId = tab.id;
     st.title = tab.title || st.title;
     await setState(st);
+    // 回到同一个站也要补一条心跳。
+    //
+    // 原来这里直接 return：用户从专注应用切回浏览器时，桌面端手里还是
+    // 上一次的心跳（可能已经过期）。过期的结果是它认不出「这是 B 站」，
+    // 只能按「用途不明的浏览器」记——而纸面模式会把这类整条丢掉。
+    // 用户看到的就是「扩展有时长、应用什么都不记」
+    await checkPresence().catch(() => { });
     return;
   }
 

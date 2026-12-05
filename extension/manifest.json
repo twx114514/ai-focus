@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "珞珈专注 · 网页哨兵",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "只把当前标签页的域名、标题和停留秒数发给本机的专注助手。不读页面内容，不上传任何服务器。",
   "permissions": ["tabs", "storage", "alarms"],
   "host_permissions": ["http://127.0.0.1:47823/*"],

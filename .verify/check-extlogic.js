@@ -165,6 +165,23 @@ function tabOf(url, title) {
     ok('关掉自己那条标签就结算', stays().length === 1, JSON.stringify(stays()));
     ok('结算后状态清空', !sess.cur, JSON.stringify(sess.cur));
 
+    // ---------- H. 同一毫秒多个事件 → 只结算一次 ----------
+    //
+    // 切标签、切窗口、标题变可能在同一毫秒都决定「该结算了」，而 getState()
+    // 是异步的：三个回调各自读到同一份状态，各自清空，于是同一段观看被
+    // POST 三遍。实测 42 秒的视频在记录文件里躺了三条，合并后显示 126 秒
+    await handlers.updated(1, { url: 'https://www.bilibili.com/video/BV3' },
+        tabOf('https://www.bilibili.com/video/BV3', '视频三_哔哩哔哩'));
+    if (sess.cur) sess.cur.since = Date.now() - 20000;
+    sent.length = 0;
+    await Promise.all([
+        handlers.removed(1),
+        handlers.updated(1, { url: 'https://www.zhihu.com/question/2' },
+            tabOf('https://www.zhihu.com/question/2', '问题二 - 知乎')),
+        handlers.activated({ tabId: 1 }),
+    ]);
+    ok('同一毫秒多个事件只结算一次', stays().length === 1, JSON.stringify(stays()));
+
     console.log('\n===== 结果 =====');
     let fail = 0;
     for (const r of results) {

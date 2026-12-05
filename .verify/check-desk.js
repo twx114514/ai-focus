@@ -165,8 +165,8 @@ ok('连续满 60 秒主动上报一条',
 // 共用一个计数器的话，60 秒那次上报一清零，90 秒永远到不了
 ok('拦截判定用进站总时长（elapsedTotal），不是每 60 秒清零的 elapsed',
     /elapsedTotal\(st\) < 90/.test(extSrc) && /function elapsedTotal\(st\)/.test(extSrc));
-ok('扩展版本升到 1.1.0',
-    /"version":\s*"1\.1\.0"/.test(fs.readFileSync(path.join(ROOT, 'extension', 'manifest.json'), 'utf8')));
+ok('扩展版本升到 1.1.1',
+    /"version":\s*"1\.1\.1"/.test(fs.readFileSync(path.join(ROOT, 'extension', 'manifest.json'), 'utf8')));
 ok('切页时立刻报一次（不用等 30 秒）', /await checkPresence\(\)\.catch/.test(extSrc));
 
 const storeSrc = fs.readFileSync(path.join(ROOT, 'js', 'store.js'), 'utf8');

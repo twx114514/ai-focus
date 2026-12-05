@@ -189,8 +189,27 @@ app.whenReady().then(async () => {
     log('---- 三、纸面模式 ----');
 
     // 14. 纸面模式 + 切到 Word
+    //
+    // 2026-12-05 改：纸面模式从「不记」变成「记但不计」。
+    // 原来整场专注一条记录都不写，用户看到的是「扩展有时长、应用什么都没记」，
+    // 第一反应是坏了。纸面模式的本意是别把翻资料算成走神，不是别记录
     r = await run({ idle: 3, app: 'winword', title: '笔记.docx', light: 5, heavy: 5, wait: 5300, paper: true });
-    ok('纸面模式下切 Word → 不记', r.length === 0, JSON.stringify(r));
+    ok('纸面模式下切 Word → 记一条，但不计分心',
+        r.length === 1 && r[0].counted === false && r[0].kind === 'study',
+        JSON.stringify(r));
+
+    // 14b. 纸面模式 + 浏览器中性页（认不出用途的站点）
+    //
+    // 用户实测：纸面模式开着时看 B 站视频，标题里没有「哔哩哔哩」（B 站的
+    // 视频页标题常常只有视频名），心跳又刚好过期 → 只能算「用途不明的浏览器」
+    // → 整条被丢掉。界面上一片空白，扩展那边有时长
+    r = await run({
+        idle: 3, app: 'msedge', title: '某视频 - Microsoft Edge',
+        light: 5, heavy: 5, wait: 5300, paper: true,
+    });
+    ok('纸面模式下浏览器中性页 → 记一条，不计分心',
+        r.length === 1 && r[0].counted === false && r[0].kind === 'browser',
+        JSON.stringify(r));
 
     // 15. 纸面模式 + 离开 5 分钟
     r = await run({ idle: 300, app: 'ai-focus', title: '', light: 15, heavy: 60, wait: 200, paper: true });
@@ -426,7 +445,7 @@ app.whenReady().then(async () => {
     ok('classify: 娱乐 → fun', cls[1] === 'fun', cls[1]);
     ok('classify: 无操作 + 其他 → away', cls[2] === 'away', cls[2]);
     ok('classify: 无操作 + 娱乐 → fun（在看视频）', cls[3] === 'fun', cls[3]);
-    ok('classify: 纸面模式 + 学习类 → none', cls[4] === 'none', cls[4]);
+    ok('classify: 纸面模式 + 学习类 → quiet（照记，不计数）', cls[4] === 'quiet', cls[4]);
     ok('classify: idle 读不到也不影响分类', cls[5] === 'fun', cls[5]);
 
     // -----------------------------------------------------------------
@@ -609,13 +628,14 @@ app.whenReady().then(async () => {
         paperPlay && paperPlay.counted === true && /抖音/.test(paperPlay.detail || ''),
         JSON.stringify(paperPlay));
 
-    // 25. 纸质模式 + 学习站 → 放过（这才是纸面模式的用途）
+    // 25. 纸质模式 + 学习站 → 不计分心，但要留记录
     r = await run({
         idle: 3, app: 'msedge', title: '讲义.pdf',
         paper: true, light: 5, heavy: 5, wait: 5300,
         web: { host: 'cnki.net', title: '知网', category: 'work' },
     });
-    ok('纸质模式看知网 → 不记', r.length === 0, JSON.stringify(r));
+    ok('纸质模式看知网 → 记一条，不计分心',
+        r.length === 1 && r[0].counted === false, JSON.stringify(r));
 
     // -----------------------------------------------------------------
     // 八点六、没装扩展时，窗口标题里的站名也得写出来

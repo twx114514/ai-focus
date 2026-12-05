@@ -30,6 +30,15 @@ const TOTAL_DASH = 565.48;   // 2πr，r=90
 document.addEventListener('DOMContentLoaded', () => {
     Store.load();
 
+    // 纸面模式是「这一场」的开关，存进 settings 只是为了当场刷新页面不丢。
+    // 上一场如果直接关应用结束，finishPomodoro 没机会复位，这个标记就留了下来——
+    // 下一场会静默地只记娱乐/社交，用户看到的是「应用什么都没记」。
+    // 启动时它一定是过期的（没有哪一场能跨重启），清掉
+    if (Store.settings.paperMode) {
+        Store.settings.paperMode = false;
+        Store.save();
+    }
+
     // 语言要在任何渲染之前定下来：renderAll 里很多文案会走 t()，
     // 晚一步就会先用中文填一遍再被翻掉，肉眼能看到闪一下
     if (window.I18N) {
@@ -5148,16 +5157,14 @@ function renderDistractionLog() {
     // 注意：离开电脑（kind=idle）2026-11-21 起算分心，会出现在下面这个列表里
     const counted = all.filter((d) => d.counted !== false);
     const neutral = all.length - counted.length;
-    const tail = neutral
-        ? `<p style="font-size:12px;color:var(--ink-3);margin-top:8px;">另有 ${neutral} 条学习记录，不计入分心。</p>`
-        : '';
 
-    if (counted.length === 0) {
-        box.innerHTML = '<p class="empty-tip">今日没有分心记录。保持住。</p>' + tail;
-        return;
-    }
-
-    box.innerHTML = counted.slice(-8).reverse().map((d) => {
+    // 未计入的那些也要列出来。
+    //
+    // 原来只写一句「另有 N 条学习记录」——用户看到的是「应用什么都没记」，
+    // 尤其纸面模式开着的时候（那一场只计娱乐/社交），整块面板是空的，
+    // 而浏览器那边明明有时长。记录本身是事实，计不计数是另一回事，
+    // 不该因为不计就藏起来
+    const one = (d, dim) => {
         const time = new Date(d.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
         // 离开电脑记的是几百秒，写成「360 秒」得让用户自己换算。
         // 超过一分钟就换成分钟，和 detail 里的说法对齐
@@ -5169,16 +5176,36 @@ function renderDistractionLog() {
         const where = appLabel && String(d.detail || '').indexOf(appLabel) === -1
             ? ` <span style="color:var(--ink-3);">· ${escapeHTML(appLabel)}</span>`
             : '';
-        // 归因按钮：标过就显示标签本身（点一下能改），没标就问一次。
-        // 原来只有整场中断能选原因，单次走神只有地点没有理由
-        const why = d.why
-            ? `<button class="log-why is-set" onclick="askDistractionWhy('${d.id}')"
-                       title="标过了，点一下可以改">${escapeHTML(d.why)}</button>`
-            : `<button class="log-why" onclick="askDistractionWhy('${d.id}')"
-                       title="这一步是累了、还是被勾走的">补原因</button>`;
-        return `<div class="log-row"><span class="log-time">${time}</span>`
+        // 归因按钮只给计入的那些：问「这次为什么走神」，前提是它算一次走神
+        const why = dim
+            ? `<span class="log-mute">${T('未计入')}</span>`
+            : (d.why
+                ? `<button class="log-why is-set" onclick="askDistractionWhy('${d.id}')"
+                           title="标过了，点一下可以改">${escapeHTML(d.why)}</button>`
+                : `<button class="log-why" onclick="askDistractionWhy('${d.id}')"
+                           title="这一步是累了、还是被勾走的">补原因</button>`);
+        return `<div class="log-row${dim ? ' is-mute' : ''}"><span class="log-time">${time}</span>`
             + `<span class="log-detail">${escapeHTML(d.detail || d.kind)}${dur}${where}</span>${why}</div>`;
-    }).join('') + tail;
+    };
+
+    if (counted.length === 0 && neutral === 0) {
+        box.innerHTML = '<p class="empty-tip">今日没有分心记录。保持住。</p>';
+        return;
+    }
+
+    const head = counted.length
+        ? counted.slice(-8).reverse().map((d) => one(d, false)).join('')
+        : `<p class="empty-tip">${T('今日没有计入分心的记录。下面这些照常记着，只是不算走神。')}</p>`;
+
+    // 未计入的只铺最近 4 条：它们是「备查」，不是主角，铺满会把真正要看的
+    // 那几条挤下去
+    const quiet = neutral
+        ? `<p class="log-sub">${T('未计入 · {n} 条（纸面模式、学习、浏览器中性页）', { n: neutral })}</p>`
+            + all.filter((d) => d.counted === false).slice(-4).reverse()
+                .map((d) => one(d, true)).join('')
+        : '';
+
+    box.innerHTML = head + quiet;
 
     renderWhySummary();
 }
@@ -6429,7 +6456,7 @@ function syncPaperModeUI() {
         const sec = Monitor.awayThreshold(Store.settings);
         const mins = Math.round(sec / 60);
         hint.innerText = on
-            ? '已开：这一场除娱乐/社交外都不记。'
+            ? '已开：这一场只计娱乐/社交，其余照记但不计入分心。'
             : `离开电脑超过 ${mins} 分钟记一次分心。`;
     }
 }
@@ -6450,7 +6477,7 @@ function onPaperModeChange(el) {
     const awayMin = window.Monitor && Monitor.awayThreshold
         ? Math.round(Monitor.awayThreshold(Store.settings) / 60)
         : 5;
-    if (on) speak('纸面模式已开。这一场只记娱乐和社交。');
+    if (on) speak('纸面模式已开。这一场只计娱乐和社交，其余照记不计数。');
     else speak(`纸面模式已关。离开电脑超过 ${awayMin} 分钟会记一次分心。`);
 }
 

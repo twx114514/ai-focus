@@ -1974,6 +1974,31 @@ button[disabled]:hover {
     cursor: pointer;
 }
 
+/* 未计入分心的记录（纸面模式、学习、浏览器中性页）。
+   要看得见，但一眼能和真正要复盘的那几条分开——所以压暗，不加按钮 */
+.log-row.is-mute {
+    opacity: 0.62;
+}
+
+.log-row.is-mute .log-detail {
+    color: var(--ink-3);
+}
+
+.log-mute {
+    flex: 0 0 auto;
+    font-size: 11.5px;
+    color: var(--ink-3);
+    border: 1px solid var(--line-soft);
+    border-radius: 4px;
+    padding: 1px 6px;
+}
+
+.log-sub {
+    margin: 14px 0 2px;
+    font-size: 12px;
+    color: var(--ink-3);
+}
+
 .log-why:hover {
     border-color: var(--accent);
     color: var(--accent);
