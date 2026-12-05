@@ -542,8 +542,8 @@ window.I18N_EN = {
         "All three still write the entry; they differ only in whether it counts as a distraction.",
     "只标注「（AI 判为娱乐）」，不计入分心。模型猜错的代价最小。":
         "Only label it \"(AI says entertainment)\", never counted. A wrong guess costs you nothing.",
-    "记下来，同时弹一条问你算不算。你点了才算——不回答就一直按不计入算。":
-        "Log it and ask you whether it counts. It only counts if you say so; silence means not counted.",
+    "记下来，同时响一声并弹窗问你算不算；窗口在后台会发系统通知。你点了才算——不回答就一直按不计入算。":
+        "Log it, chime and pop up a question; a system notification fires if the window is behind. It only counts if you say so; silence means not counted.",
     "直接计入分心，会弹窗、闪红。模型看产品名猜错时会多算一次。":
         "Count it right away — alert and flash. A wrong guess by the model adds a distraction.",
     "AI 判为娱乐，等你决定": "AI says entertainment — your call",
