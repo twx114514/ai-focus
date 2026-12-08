@@ -16,7 +16,11 @@ const path = require('path');
 const SKIP_LINE = /^\s*console\.(warn|log|error|info)\(/;
 
 function scanFile(file, allow) {
-    const src = fs.readFileSync(file, 'utf8');
+    // 行尾必须先归一。Windows 检出（core.autocrlf=true）拿到的是 CRLF，
+    // 而下面 /\/\/.*$/ 的 $ 在无 /m 时断言「字符串结尾」——行尾留着 \r，
+    // $ 就落不到，整行注释剥不掉，于是每一条中文注释都被报成漏翻。
+    // 1.2.0 时工作区恰好是 LF，换机器/重新 checkout 之后就成了假红。
+    const src = fs.readFileSync(file, 'utf8').replace(/\r\n?/g, '\n');
     const lines = src.split('\n');
     const hits = [];
     let inBlock = false;
