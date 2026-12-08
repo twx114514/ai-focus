@@ -55,7 +55,11 @@ app.whenReady().then(async () => {
     await js(`toggleImmersive(true); 'ok'`);
     const im = await js(`(function(){
         const sb = document.querySelector('.sidebar');
-        const fc = document.querySelector('.focus-card');
+        // 番茄钟的类名在 UI 换版后从 .focus-card 变成了 .hero。
+        // 原来找 .focus-card 会拿到 null，而断言写的是 fc.display !== 'none'，
+        // null 取成 'missing'，"missing !== 'none'" 为真——测试照样绿，
+        // 但实际一个元素都没检查。改到 .hero 上才真的在测。
+        const fc = document.querySelector('.hero');
         return {
             on: document.body.classList.contains('is-immersive'),
             sidebar: sb ? getComputedStyle(sb).display : 'missing',

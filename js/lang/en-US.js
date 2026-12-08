@@ -21,6 +21,25 @@ window.I18N_EN = {
 
     // ---- 模块一：专注 -----------------------------------------------------
     "模块一 · AI 智能决策与学习辅助": "Module 1 · AI planning & study support",
+    // UI 换版后页头拆成「小标 + 大标 + 一句说明」三段，
+    // 原来那一整句标题的名字已经不在页面上，得按新拆法逐段给词
+    "模块一": "Module 1",
+    "模块二": "Module 2",
+    "模块三": "Module 3",
+    "模块四": "Module 4",
+    "模块五": "Module 5",
+    "应用": "App",
+    "AI 智能决策与学习辅助": "AI planning & study support",
+    "防沉迷与系统级监控": "Anti-distraction & system monitoring",
+    "数据沉淀与复盘看板": "Data & review dashboard",
+    "自我管理与协同监督": "Self-management & accountability",
+    "课程表 · 自己填，不联网": "Timetable · fill it yourself, offline",
+    "拆解任务、AI 陪聊、记录分心 —— 全部在本机完成": "Break tasks down, talk it through, log distractions — all on this machine",
+    "只看你切到了哪个程序，不看里面的内容": "It only sees which app you switched to, never what is inside",
+    "每一格数字都来自真实的专注记录，导出后能逐条对上": "Every number comes from a real record; export it and check line by line",
+    "等级、连续打卡、成就与复习队列": "Level, streak, achievements, review queue",
+    "节奏、提醒、外观与数据 —— 改完即时生效": "Rhythm, reminders, looks and data — changes apply instantly",
+    "手工加课、导入 .ics，或从教务页拉全学期": "Add classes by hand, import .ics, or pull a whole term from the school page",
     "上手三步": "Three steps to start",
     "入定修习": "Focus session",
     "纸面模式 · 只计娱乐社交，其余照记不计数": "Paper mode · only fun/social counts; the rest is still logged",

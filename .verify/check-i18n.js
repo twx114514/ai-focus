@@ -93,7 +93,9 @@ app.whenReady().then(async () => {
     const dom = await js(`(function(){
         I18N.apply(document.body, true);
         const nav = [...document.querySelectorAll('.nav-btn')].map((b) => b.textContent.trim());
-        const h = document.querySelector('#tab-module1 h2, #tab-module1 .pane-title');
+        // 页头改版后拆成了 .page-kicker（模块几）+ h2（名字），
+        // 只取 h2 就只剩名字，"Module 1" 里的编号在 kicker 上，取整块才对
+        const h = document.querySelector('#tab-module1 .page-head, #tab-module1 h2, #tab-module1 .pane-title');
         return {
             nav0: nav[0],
             navSettings: nav[nav.length - 1],
