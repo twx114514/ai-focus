@@ -127,14 +127,23 @@
                     <div class="focus-wrapper" onclick="startPomodoro(this)">
                         <!-- uiverse 原文 · 两个圆盘装饰（iframe 原样嵌入） -->
                         <div id="dial-deco" class="dial-deco" aria-hidden="true"></div>
-                        <!-- React Bits · CometDial（原组件，源码接入） -->
+                        <!-- React Bits · CometDial（原组件，源码接入）。
+                             圆盘本身就是时长选择器：拖动圆环改 5–120 分钟，
+                             readout 显示当前选的时长；专注中换成 mm:ss。 -->
                         <div id="bits-dial" class="bits-dial"></div>
                         <svg class="focus-svg" viewBox="0 0 340 340" width="300" height="300">
-                            <circle class="focus-bg" cx="170" cy="170" r="153"></circle>
-                            <circle class="focus-progress" id="focus-progress-circle" cx="170" cy="170" r="153"></circle>
+                            <circle class="focus-bg" cx="170" cy="170" r="136"></circle>
+                            <circle class="focus-progress" id="focus-progress-circle" cx="170" cy="170" r="136"></circle>
                         </svg>
                         <div class="focus-text" id="focus-time-text">点击入定</div>
                     </div>
+                    <!-- 圆盘下面这一行替代了原来的「开始 5 分钟」按钮：
+                         按钮和圆盘中心都写着"开始"，两个入口做同一件事。
+                         时长改由拖动圆环决定，这里只说明怎么用。 -->
+                    <p class="dial-hint" id="dial-hint">拖动圆环定时长 · 点圆盘开始</p>
+
+                    <!-- 只在这一屏显示：全屏之后除了一个环什么都没有，太空 -->
+                    <div class="immersive-task" id="immersive-task"></div>
 
                     <!-- 环境音律（第 20 项）：入定时自动放，结束淡出 -->
                     <div class="sound-row">

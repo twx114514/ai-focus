@@ -58,8 +58,10 @@ body[data-phase="dawn"] {
 }
 
 body[data-phase="noon"] {
-    --paper-1: #f6f2e7;
-    --paper-2: #efe9da;
+    /* 原来 #f6f2e7 在 1080p 上整屏发白，眼睛很累。
+       压深两档到暖米色，卡片再半透叠上去才不会糊成一片白 */
+    --paper-1: #efe9db;
+    --paper-2: #e7dfcd;
     --accent: #c84b31;
 }
 
@@ -1867,14 +1869,18 @@ body.is-paused .incense {
 /* ===========================================================================
    沉浸模式（清单 P2-1）
    只留番茄钟：侧栏、标题、其它卡片全部不显示。
-   隐藏用 visibility 而不是 display，避免布局塌成一条再重排时闪一下
+
+   这里踩过一次：UI 换版后番茄钟从 .focus-card 改名成 .hero，而下面的
+   选择器还在找 .focus-card，于是「藏掉除番茄钟之外的所有卡片」变成了
+   「藏掉所有卡片」——整页只剩背景图，看着像功能坏了。
+   现在按 .hero 写，并且显式列出要显示的东西。
    =========================================================================== */
 body.is-immersive #daily-brief,
 body.is-immersive .sidebar,
-body.is-immersive .tab-pane > h2,
+body.is-immersive .page-head,
 body.is-immersive .tab-pane > .card,
-body.is-immersive .tab-pane > .grid-2 > .card:not(.focus-card) {
-    display: none;
+body.is-immersive .tab-pane > .grid-2 > .card:not(.hero) {
+    display: none !important;
 }
 
 body.is-immersive .main-content {
@@ -1887,36 +1893,128 @@ body.is-immersive .main-content {
 
 body.is-immersive .tab-pane {
     width: 100%;
+    padding: 0;
 }
 
 body.is-immersive .tab-pane > .grid-2 {
     display: flex;
     justify-content: center;
+    margin: 0;
 }
 
-body.is-immersive .tab-pane > .grid-2 > .focus-card {
-    display: block;
-    width: min(560px, 88vw);
+body.is-immersive .tab-pane > .grid-2 > .hero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: min(620px, 92vw);
     margin: 0 auto;
+    padding: 24px 0;
     border: none;
-    background: transparent;
+    background: transparent !important;
     box-shadow: none;
     backdrop-filter: none;
 }
 
-body.is-immersive .focus-card h3 {
-    font-size: 15px;
-    letter-spacing: .3em;
-    color: var(--ink-3);
+/* 沉浸时只留圆盘和一句任务名，其余控件收起来 */
+body.is-immersive .hero .sound-row,
+body.is-immersive .hero .paper-mode-box,
+body.is-immersive .hero .hero-top,
+/* 暂停/提前结束要留着：全屏之后这四个按钮就是唯一的操作口，
+   一起藏掉等于把人锁在里面只能按 Esc */
+body.is-immersive .hero .btn-group:not(#focus-actions) {
+    display: none !important;
 }
 
-/* 沉浸时圆环放大一点，别在中间缩成一小团 */
+body.is-immersive .hero #focus-actions {
+    order: 4;
+    margin-top: 4px;
+}
+
+body.is-immersive .hero .focus-wrapper {
+    /* 缩放只改视觉尺寸、不改布局占位，所以下面的 margin 要按 1.5 倍补回来，
+       否则环会压住提示行 */
+    transform: scale(1.4);
+    /* 缩放以中心为原点，上下各会溢出一截；margin 必须大于溢出量，
+       否则环顶会盖住上面那行任务名 */
+    margin: 76px auto 84px;
+    order: 2;
+}
+
+body.is-immersive .hero .dial-hint {
+    order: 3;
+    font-size: 13px;
+    color: var(--ink-2);
+    margin-top: 0;
+}
+
 body.is-immersive .incense {
     display: none;
 }
 
-body.is-immersive .focus-wrapper {
-    transform: scale(1.12);
+/* 背景图会直接铺满整个窗口，一圈淡环压上去等于看不见。
+   压一层柔和的雾，画面仍然是那张图，但中间留出干净的读数区。 */
+body.is-immersive .main-content::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    /* 两层：整屏压一层薄雾保证文字可读，中间再补一层更实的，
+       让环和数字落在一块安静的底上。只有中心那一圈的话，
+       四周的背景图会抢掉全部注意力，观感比空白更乱。 */
+    background:
+        radial-gradient(closest-side at 50% 46%, rgba(252, 248, 240, 0.9), rgba(252, 248, 240, 0.62) 56%, rgba(252, 248, 240, 0.34) 100%),
+        rgba(252, 248, 240, 0.34);
+    -webkit-backdrop-filter: blur(3px) saturate(0.92);
+    backdrop-filter: blur(3px) saturate(0.92);
+}
+
+body.night-mode.is-immersive .main-content::before {
+    background:
+        radial-gradient(closest-side at 50% 46%, rgba(20, 17, 14, 0.92), rgba(20, 17, 14, 0.66) 56%, rgba(20, 17, 14, 0.4) 100%),
+        rgba(20, 17, 14, 0.4);
+}
+
+/* 沉浸时不用卡片式圆盘，环本身提亮一档才在雾上立得住 */
+body.is-immersive .comet-dial__track {
+    stroke: rgba(90, 74, 60, 0.42) !important;
+    stroke-width: 3 !important;
+}
+
+body.is-immersive .comet-dial__value {
+    color: var(--accent);
+}
+
+
+/* 顶部空出来的位置放一句"这一场做什么"，否则整屏只有一个环，太空 */
+.immersive-task {
+    display: none;
+}
+
+body.is-immersive .immersive-task {
+    display: block;
+    order: 1;
+    margin-top: 0;
+    font-family: var(--font-display);
+    font-size: 22px;
+    letter-spacing: 0.18em;
+    color: var(--ink-1);
+    text-align: center;
+    text-shadow: 0 1px 12px rgba(255, 255, 255, 0.7);
+}
+
+body.is-immersive .immersive-task small {
+    display: block;
+    margin-top: 8px;
+    font-family: var(--font-body);
+    font-size: 12px;
+    letter-spacing: 0.1em;
+    color: var(--ink-2);
+    text-shadow: none;
+}
+
+body.night-mode.is-immersive .immersive-task {
+    text-shadow: 0 1px 14px rgba(0, 0, 0, 0.6);
 }
 
 .immersive-exit {

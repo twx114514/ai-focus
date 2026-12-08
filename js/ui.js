@@ -180,6 +180,38 @@
     }
 
     // ---------------------------------------------------------------------
+    // ②' 圆盘拖动与"点圆盘开始"打架
+    //
+    // CometDial 用 pointer capture 处理拖动，松手后浏览器照样会补一个 click，
+    // 这个 click 冒泡到 .focus-wrapper 就当成"点圆盘开始"——
+    // 于是每次调完时长手一松，一场专注就自己开始了。
+    // 这里在 capture 阶段截住那次 click。阈值和组件自己的 Qv(8px) 对齐。
+    // ---------------------------------------------------------------------
+    function guardDialDrag() {
+        const wrap = doc.querySelector('.focus-wrapper');
+        if (!wrap) return;
+        let downAt = null;
+        let dragged = false;
+        wrap.addEventListener('pointerdown', (e) => {
+            if (!e.target.closest('.comet-dial__ring')) return;
+            downAt = [e.clientX, e.clientY];
+            dragged = false;
+        }, true);
+        wrap.addEventListener('pointermove', (e) => {
+            if (!downAt) return;
+            if (Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 8) dragged = true;
+        }, true);
+        wrap.addEventListener('click', (e) => {
+            if (!dragged) return;
+            dragged = false;
+            downAt = null;
+            e.stopPropagation();
+            e.preventDefault();
+        }, true);
+        wrap.addEventListener('pointerup', () => { downAt = null; }, true);
+    }
+
+    // ---------------------------------------------------------------------
     // ③ React Bits 桥接
     // ---------------------------------------------------------------------
     function initBits() {
@@ -284,29 +316,16 @@
         })();
     }
 
-    function mountNightPill() {
-        const sidebar = document.querySelector('.sidebar');
-        if (!sidebar || document.getElementById('night-pill')) return;
-        const btn = document.createElement('button');
-        btn.id = 'night-pill';
-        btn.type = 'button';
-        const sync = () => { btn.textContent = document.body.classList.contains('night-mode') ? '☾  夜间' : '☀  日间'; };
-        btn.addEventListener('click', () => {
-            const night = document.body.classList.contains('night-mode');
-            try { if (typeof onDayNightChange === 'function') onDayNightChange({ value: night ? 'day' : 'night' }); } catch (e) { document.body.classList.toggle('night-mode', !night); }
-            setTimeout(sync, 30);
-        });
-        const status = sidebar.querySelector('.status-bar');
-        sidebar.insertBefore(btn, status || null);
-        sync();
-        new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-    }
+    // 侧栏原来有个「☀ 日间 / ☾ 夜间」胶囊按钮。设置页「外观与氛围」里
+    // 已经有「日夜外观」三档下拉（跟随时间 / 始终日间 / 始终夜间），
+    // 两个入口写的是同一件事，而胶囊只有两态、切完会覆盖掉"跟随时间"。
+    // 留设置页那个，侧栏这个删掉。
 
     function boot() {
         initAura();
         initHoloCursor();
-        mountNightPill();
         mountDialDeco();
+        guardDialDrag();
         upgradeCheckboxes();
         initBits();
         mountNavIcons();

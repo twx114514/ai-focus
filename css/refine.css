@@ -1127,15 +1127,17 @@ details.more-info p {
 .focus-bg {
     fill: none;
     stroke: var(--line-strong);
-    stroke-width: 5;
+    stroke-width: 2.6;
+    opacity: 0.85;
 }
 
 .focus-progress {
     fill: none;
     stroke: var(--accent);
-    stroke-width: 5;
+    /* 和底环同宽：5px 压 2.6px 会显示成"外面套了一圈更粗的弧" */
+    stroke-width: 3;
     stroke-linecap: round;
-    stroke-dasharray: 961.33;
+    stroke-dasharray: 854.51;
     stroke-dashoffset: 0;
     transition: stroke-dashoffset 1s linear;
 }

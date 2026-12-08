@@ -22,7 +22,7 @@ let selectedTaskId = null;
  */
 const T = (s, vars) => (window.I18N ? I18N.t(s, vars) : s);
 
-const TOTAL_DASH = 961.33;   // 2πr，r=153（首页圆盘 340×340）
+const TOTAL_DASH = 854.51;   // 2πr，r=136（首页圆盘 340×340，渲染后 ≈120px）
 
 // ===========================================================================
 // 启动
@@ -622,10 +622,35 @@ function toggleImmersive(force) {
         const nav = [...document.querySelectorAll('.nav-btn')].find((b) =>
             (b.getAttribute('onclick') || '').includes('tab-module1'));
         switchTab('tab-module1', nav);
+        syncImmersiveTask();
     } else if (window.Charts) {
         // 退出后图表容器才重新有尺寸，补一次重绘，不然会是空白块
         Charts.renderAll();
     }
+}
+
+/**
+ * 沉浸屏顶上的那句「这一场做什么」。
+ * 全屏之后整屏只有一个环，看不出在为什么坐着——写一行任务名就够。
+ * 没有目标时退回一句通用提示，不能留空。
+ */
+function syncImmersiveTask() {
+    const box = document.getElementById('immersive-task');
+    if (!box) return;
+    // 待机时这里写"还没有开始"就太白占一行了——下面那行提示已经在说
+    // "点圆盘开始"，两句是一个意思。改成今天已经坐了多少分钟，
+    // 全屏这一屏至少有一件关于今天的事实。
+    let main;
+    let sub;
+    if (isFocusing) {
+        main = focusState.task || '静心修习';
+        sub = `剩余 ${Math.ceil(Math.max(0, focusState.deadline - Date.now()) / 60000)} 分钟`;
+    } else {
+        const mins = Store.statsOfDay(Store.todayKey()).minutes;
+        main = mins > 0 ? `今天已专注 ${mins} 分钟` : '还没有开始';
+        sub = Store.data.streak.days > 0 ? `连续 ${Store.data.streak.days} 天` : '点圆盘开始一场专注';
+    }
+    box.innerHTML = `${escapeHTML(main)}<small>${escapeHTML(sub)}</small>`;
 }
 
 document.addEventListener('keydown', (e) => {
@@ -1215,6 +1240,9 @@ function reallyStart(minutes, taskName, taskId) {
     if (window.Incense) Incense.lit(true);
     document.body.classList.add('is-focusing');
     setFocusActions(true);
+    // 沉浸屏那句「这一场做什么」要立刻换成任务名，不能等第一次 tick
+    tickFocus._m = Math.round(minutes);
+    syncImmersiveTask();
 
     // 钵声 + 环境音律（第 20 项）。这里一定在用户点击的回调链里，
     // 所以 AudioContext 不会被浏览器的自动播放策略挂起
@@ -1251,6 +1279,13 @@ function tickFocus() {
     if (text) text.innerText = `${m}:${pad(s)}`;
     // 进度环：走完的比例
     if (circle) circle.style.strokeDashoffset = TOTAL_DASH * (left / focusState.totalMs);
+
+    // 沉浸屏上的「剩余 N 分钟」：只在跨分钟那一下改，250ms 一次的
+    // 重排没必要，而且 innerHTML 每秒重写四遍会让那段文字选不中
+    if (document.body.classList.contains('is-immersive') && m !== tickFocus._m) {
+        tickFocus._m = m;
+        syncImmersiveTask();
+    }
 
     // 线香随进度往下烧（第 96 项）。250ms 一次，肉眼连续，开销可忽略
     if (window.Incense) Incense.update(1 - left / focusState.totalMs);
@@ -1312,6 +1347,7 @@ function finishPomodoro(aborted) {
     if (window.Incense) Incense.lit(false);
     document.body.classList.remove('is-focusing');
     document.body.classList.remove('is-paused');
+    syncImmersiveTask();
     if (window.Sound) { Sound.stop(); Sound.chime('out'); }
     // 播放/暂停按钮跟着闸一起关：出定后再点它应该是灰的
     syncSoundControls();
