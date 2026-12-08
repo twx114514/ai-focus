@@ -1,0 +1,570 @@
+/* ==========================================================================
+   skin.css —— 质感与挂载点（在 refine.css 之后）
+   只保留还在用的：玻璃、光斑、光标框、React Bits 容器、uiverse 开关位置。
+   旧的自绘圆盘 / 自绘侧栏 / 旧思路条样式已随组件替换删除。
+   ========================================================================== */
+
+:root {
+    --glass-card: rgba(255, 252, 246, 0.86);
+    --glass-line: rgba(255, 255, 255, 0.55);
+    --glow: 200, 81, 47;
+    --aura-1: #e9c7a3;
+    --aura-2: #f0b9a4;
+    --aura-3: #d9cdb4;
+}
+
+body.night-mode {
+    --glass-card: rgba(34, 28, 22, 0.90);
+    --glass-line: rgba(255, 236, 214, 0.09);
+    --glow: 224, 122, 90;
+    --aura-1: #3a2a20;
+    --aura-2: #2f2119;
+    --aura-3: #262019;
+}
+
+/* ---------- 背景光斑 ---------- */
+.glass-aura {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    overflow: hidden;
+}
+
+.glass-aura i {
+    position: absolute;
+    display: block;
+    border-radius: 50%;
+    filter: blur(90px);
+    opacity: 0.3;
+    animation: aura-drift 26s ease-in-out infinite alternate;
+}
+
+.glass-aura i:nth-child(1) {
+    width: 520px;
+    height: 520px;
+    left: -6%;
+    top: -14%;
+    background: var(--aura-1);
+}
+
+.glass-aura i:nth-child(2) {
+    width: 460px;
+    height: 460px;
+    right: -8%;
+    top: 18%;
+    background: var(--aura-2);
+    animation-delay: -8s;
+}
+
+.glass-aura i:nth-child(3) {
+    width: 620px;
+    height: 420px;
+    left: 24%;
+    bottom: -22%;
+    background: var(--aura-3);
+    animation-delay: -15s;
+}
+
+@keyframes aura-drift {
+    to {
+        transform: translate3d(40px, 26px, 0) scale(1.08);
+    }
+}
+
+body.night-mode .glass-aura i {
+    opacity: 0.35;
+}
+
+/* ---------- 玻璃 ---------- */
+body[data-glass="on"] .card {
+    background: var(--glass-card);
+    border-color: var(--glass-line);
+    -webkit-backdrop-filter: blur(22px) saturate(1.05);
+    backdrop-filter: blur(22px) saturate(1.05);
+}
+
+body[data-glass="on"] .sidebar {
+    -webkit-backdrop-filter: blur(18px) saturate(1.1);
+    backdrop-filter: blur(18px) saturate(1.1);
+}
+
+.sidebar,
+.main-content {
+    position: relative;
+    z-index: 1;
+}
+
+/* ---------- 光标跟随方框 ---------- */
+#cursor-frame {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 64px;
+    height: 64px;
+    margin: -32px 0 0 -32px;
+    border: 1px solid rgba(var(--glow), 0.26);
+    border-radius: 12px;
+    background: rgba(var(--glow), 0.015);
+    pointer-events: none;
+    z-index: 6000;
+    opacity: 0;
+    transform: translate3d(-200px, -200px, 0);
+    transition: opacity 0.3s ease, width 0.2s ease, height 0.2s ease, border-radius 0.2s ease;
+}
+
+#cursor-frame.is-on {
+    opacity: 0.75;
+}
+
+#cursor-frame.is-over-input {
+    width: 34px;
+    height: 34px;
+    margin: -17px 0 0 -17px;
+    border-radius: 50%;
+    opacity: 0.6;
+}
+
+#cursor-frame i {
+    position: absolute;
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: rgba(var(--glow), 0.55);
+}
+
+#cursor-frame i:nth-child(1) { left: -2px; top: -2px; }
+#cursor-frame i:nth-child(2) { right: -2px; top: -2px; }
+#cursor-frame i:nth-child(3) { left: -2px; bottom: -2px; }
+#cursor-frame i:nth-child(4) { right: -2px; bottom: -2px; }
+
+@media (pointer: coarse) {
+    #cursor-frame { display: none; }
+}
+
+/* ---------- React Bits 挂载 ---------- */
+.bits-sidebar {
+    margin: 2px 0 6px;
+    padding: 0 10px 0 6px;
+}
+
+.bits-sidebar .line-sidebar {
+    width: 100%;
+}
+
+.bits-dial {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+}
+
+.bits-start {
+    margin-top: 8px;
+    min-height: 30px;
+    padding: 4px 16px;
+    border: 1px solid var(--accent);
+    border-radius: 999px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 12.5px;
+    letter-spacing: 0.06em;
+}
+
+.bits-start:hover {
+    background: var(--accent-deep);
+    border-color: var(--accent-deep);
+    color: #fff;
+}
+
+.bits-thought {
+    margin: 10px 0 2px;
+}
+
+.bits-bento {
+    grid-column: 1 / -1;
+}
+
+body.has-bits .focus-wrapper {
+    width: 100%;
+    max-width: 340px;
+    height: auto;
+    min-height: 330px;
+}
+
+body.has-bits .comet-dial__value {
+    font-family: var(--font-num);
+}
+
+/* ---------- uiverse 挂载 ---------- */
+/* 夜日开关：原文是 5.625em 宽，侧栏 196px 放得下，整体缩到 0.82 */
+.uiverse-night {
+    display: flex;
+    justify-content: center;
+    margin: 10px 0 2px;
+    padding: 0 12px;
+}
+
+.uiverse-night .theme-switch {
+    --toggle-size: 26px;
+    transform-origin: center;
+}
+
+/* 圆盘里的两个装饰（iframe 原样嵌入） */
+.dial-deco {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+.dial-deco iframe {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    border: 0;
+    opacity: 0.55;
+    background: transparent;
+    transform: translate(-50%, -50%);
+}
+
+.dial-deco .deco-a {
+    width: 116px;
+    height: 116px;
+    margin-top: -6px;
+}
+
+.dial-deco .deco-b {
+    width: 84px;
+    height: 84px;
+    margin-left: 74px;
+    margin-top: 74px;
+    opacity: 0.4;
+}
+
+/* ---------- 动效降级 ---------- */
+body[data-motion="lite"] .glass-aura i {
+    animation: none !important;
+}
+
+/* uiverse 复选框：原文 50px 太大，设置页里缩到 22px；色系换成暖色 */
+.checkbox-wrapper label {
+    --size: 22px;
+    background-image: linear-gradient(43deg, #c8512f 0%, #d97a4a 46%, #e6b98a 100%);
+    box-shadow: 0 2px 4px rgba(120, 70, 40, 0.25);
+}
+
+.checkbox-wrapper label:before,
+.checkbox-wrapper label:after {
+    transform: scale(0.44);
+}
+
+.checkbox-wrapper .tick_mark {
+    transform: scale(0.44);
+}
+
+/* ---------- 组件接管后，旧控件全部让位 ---------- */
+body.has-bits .focus-svg,
+body.has-bits .focus-text,
+body.has-bits .hero-hint,
+body.has-bits .dial-value,
+body.has-bits .dial-ticks,
+body.has-bits .comet-orbit,
+body.has-bits #legacy-stats,
+body.has-bits #sound-tip {
+    display: none !important;
+}
+
+/* 圆盘尺寸钉死，别让父级 100% 把它撑大 */
+body.has-bits .bits-dial .comet-dial {
+    width: 300px;
+    height: 300px;
+    flex: 0 0 auto;
+}
+
+body.has-bits .bits-dial {
+    height: auto;
+    min-height: 0;
+}
+
+/* 夜日开关：原文 5.625em，侧栏里用 16px 基准，约 90×40 */
+.uiverse-night .theme-switch {
+    --toggle-size: 16px;
+}
+
+/* 覆盖 uiverse 原文配色要在它之后（skin.css 先加载），用两级选择器提权 */
+body .checkbox-wrapper label {
+    --size: 22px;
+    background-image: linear-gradient(43deg, #c8512f 0%, #d97a4a 46%, #e6b98a 100%) !important;
+    box-shadow: 0 2px 4px rgba(120, 70, 40, 0.25) !important;
+}
+
+body .checkbox-wrapper .tick_mark {
+    transform: scale(0.44) !important;
+}
+
+/* 圆盘轨道：组件默认 0.24 透明度，浅纸上几乎看不见，压深一档 */
+.comet-dial__track {
+    stroke: rgba(90, 74, 60, 0.35) !important;
+    opacity: 1 !important;
+}
+
+.night-mode .comet-dial__track {
+    stroke: rgba(230, 214, 190, 0.3) !important;
+}
+
+/* ---------- 侧栏图标：uiverse vikas7754/evil-mule-52 的层叠方块 ---------- */
+.line-sidebar__item {
+    display: flex !important;
+    align-items: center;
+    gap: 9px;
+}
+
+.nav-ico {
+    position: relative;
+    display: inline-block;
+    flex: 0 0 18px;
+    width: 18px;
+    height: 18px;
+    perspective: 200px;
+}
+
+.nav-ico .layer {
+    position: absolute;
+    inset: 0;
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nav-ico .layer > span {
+    position: absolute;
+    inset: 0;
+    border: 1px solid rgba(246, 237, 224, 0.35);
+    border-radius: 4px;
+    transition: all 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nav-ico .layer > span.glyph {
+    display: grid;
+    place-items: center;
+    border-color: transparent;
+    background: rgba(200, 81, 47, 0.16);
+    color: #f4e3d2;
+    font-size: 9px;
+    line-height: 1;
+}
+
+.line-sidebar__item:hover .nav-ico .layer > span:nth-child(1) { opacity: 0.2; }
+.line-sidebar__item:hover .nav-ico .layer > span:nth-child(2) { opacity: 0.45; transform: translate(1.5px, -1.5px); }
+.line-sidebar__item:hover .nav-ico .layer > span:nth-child(3) { opacity: 0.7; transform: translate(3px, -3px); }
+.line-sidebar__item:hover .nav-ico .layer > span:nth-child(4) { opacity: 0.9; transform: translate(4.5px, -4.5px); }
+.line-sidebar__item:hover .nav-ico .layer > span.glyph { transform: translate(6px, -6px); }
+
+.line-sidebar__item.is-active .nav-ico .layer > span.glyph {
+    background: rgba(200, 81, 47, 0.9);
+    color: #fff;
+}
+
+/* 装饰 iframe 会盖住读数、夜间变黑块：直接收起来（源文件仍保留在 tools/uiverse） */
+.dial-deco { display: none !important; }
+
+/* 轨道：白天要看得见，夜里别刺眼 */
+.comet-dial { --cd-ink: #5a4a3c !important; }
+.night-mode .comet-dial { --cd-ink: #e8d9c6 !important; }
+.comet-dial__track { opacity: 0.45 !important; }
+.night-mode .comet-dial__track { opacity: 0.3 !important; }
+.comet-dial__lit { opacity: 0.55 !important; }
+
+/* 装饰恢复：不再盖读数，挪到圆环外；白天用暖色滤镜，夜里用滤色 */
+body.has-bits .dial-deco { display: block !important; }
+.dial-deco iframe {
+    opacity: 0.85;
+    mix-blend-mode: multiply;
+    filter: sepia(1) saturate(2.4) hue-rotate(-18deg) contrast(1.05) brightness(1.05);
+}
+.night-mode .dial-deco iframe {
+    mix-blend-mode: screen;
+    filter: none;
+    opacity: 0.55;
+}
+.dial-deco .deco-a {
+    width: 92px; height: 92px;
+    margin-left: -124px; margin-top: -104px;
+}
+.dial-deco .deco-b {
+    width: 84px; height: 84px;
+    margin-left: 96px; margin-top: 72px;
+}
+body.has-bits .focus-text { display: none !important; }
+
+/* 夜日开关：组件按 em 画，缩到 0.78 并收进侧栏 */
+.uiverse-night .theme-switch { transform: scale(0.78); transform-origin: center; }
+
+/* 侧栏交互：位移收小、动效放慢，图标只做轻微外扩 */
+.nav-ico .layer { transition: transform .45s cubic-bezier(.22,1,.36,1); }
+.nav-ico .layer > span { transition: all .45s cubic-bezier(.22,1,.36,1); }
+.line-sidebar__item:hover .nav-ico .layer > span:nth-child(2) { transform: translate(1px, -1px); }
+.line-sidebar__item:hover .nav-ico .layer > span:nth-child(3) { transform: translate(2px, -2px); }
+.line-sidebar__item:hover .nav-ico .layer > span:nth-child(4) { transform: translate(3px, -3px); }
+.line-sidebar__item:hover .nav-ico .layer > span.glyph { transform: translate(4px, -4px); }
+.line-sidebar__label { transition: transform .4s cubic-bezier(.22,1,.36,1) !important; }
+
+/* holo cursor: 原文 .corner-accent 已经给了四角样式，这里只给容器定位 */
+.holo-wrap {
+    position: fixed;
+    left: 0; top: 0;
+    width: 48px; height: 28px;
+    pointer-events: none;
+    z-index: 7000;
+    will-change: transform;
+}
+.holo-wrap .corner-accent { border-color: rgba(200, 81, 47, 0.55); }
+.holo-wrap .corner-accent:nth-child(2) { border-left: none; border-bottom: none; border-radius: 0 5px 0 0; }
+.holo-wrap .corner-accent:nth-child(3) { border-right: none; border-top: none; border-radius: 0 0 0 5px; }
+.holo-wrap .corner-accent:nth-child(4) { border-left: none; border-top: none; border-radius: 0 0 5px 0; }
+.holo-wrap .corner-accent:nth-child(1) { border-right: none; border-bottom: none; border-radius: 5px 0 0 0; }
+
+/* ================= studio-grade pass ================= */
+/* paper / ink from qingyang studio.css, accent kept as cinnabar */
+:root {
+    --paper-1: #f7f1e4;
+    --paper-2: #efe8d8;
+    --card: #fffdf7;
+    --card-2: #f8f2e6;
+    --card-3: #f1e9da;
+    --ink-1: #12233c;
+    --ink-2: #2b4058;
+    --ink-3: #6b7b8c;
+    --line: rgba(18, 35, 60, 0.10);
+    --line-soft: rgba(18, 35, 60, 0.06);
+    --line-strong: rgba(18, 35, 60, 0.18);
+    --gold: #c9a25c;
+}
+
+body.night-mode {
+    --paper-1: #0f1b2a;
+    --paper-2: #0a1420;
+    --card: #16263a;
+    --card-2: #1b2d43;
+    --card-3: #21364f;
+    --ink-1: #e9eef5;
+    --ink-2: #b5c3d3;
+    --ink-3: #7f92a6;
+    --line: rgba(233, 238, 245, 0.12);
+    --line-soft: rgba(233, 238, 245, 0.07);
+    --line-strong: rgba(233, 238, 245, 0.2);
+}
+
+/* studio-like surfaces */
+.card {
+    border-radius: 14px;
+    border: 1px solid var(--line);
+    box-shadow: 0 18px 40px -30px rgba(18, 35, 60, 0.45), 0 2px 6px -4px rgba(18, 35, 60, 0.18);
+}
+
+.card h3 { font-family: var(--font-display); font-size: 15px; letter-spacing: 0.04em; }
+
+button, .mini-btn { border-radius: 999px; }
+.guofeng-input, .guofeng-select, .field input, .field select, textarea { border-radius: 10px; }
+
+h2 { letter-spacing: 0.04em; }
+.page-sub { color: var(--ink-3); }
+
+/* decorations: scale the 200x200 loaders down inside their frames */
+.dial-deco iframe {
+    width: 200px !important;
+    height: 200px !important;
+    margin: 0 !important;
+    transform: translate(-50%, -50%) scale(0.42) !important;
+    opacity: 0.9;
+    mix-blend-mode: multiply;
+    filter: sepia(1) saturate(2.4) hue-rotate(-18deg) contrast(1.05);
+}
+.night-mode .dial-deco iframe {
+    mix-blend-mode: screen;
+    filter: none;
+    opacity: 0.5;
+}
+.dial-deco .deco-a { left: 14% !important; top: 26% !important; }
+.dial-deco .deco-b { left: 86% !important; top: 72% !important; }
+
+/* compact night pill in sidebar (replaces the oversized uiverse switch) */
+.uiverse-night { display: none !important; }
+#night-pill {
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    margin: 10px 16px 4px; padding: 6px 0;
+    border: 1px solid rgba(246, 237, 224, 0.16); border-radius: 999px;
+    background: rgba(255, 255, 255, 0.04); color: var(--sidebar-ink);
+    font-size: 11px; letter-spacing: 0.12em; cursor: pointer;
+}
+#night-pill:hover { color: #f6ede0; border-color: rgba(246, 237, 224, 0.35); }
+
+/* ---------------------------------------------------------------------------
+   CometDial 默认按深色底设计（--cd-ink: #fdfdfd），放到日间暖白卡片上会
+   变成一圈看不见的白环。日间反过来用深墨 + 朱砂，夜间保持原样。
+   bits.css 在 skin.css 之后加载，这里靠选择器提权盖过它。
+   --------------------------------------------------------------------------- */
+body:not(.night-mode) .comet-dial {
+    --cd-accent: #c8512f;
+    --cd-ink: #2a2118;
+}
+body:not(.night-mode) .comet-dial__track { opacity: .16; }
+body:not(.night-mode) .comet-dial__lit { opacity: .85; }
+
+/* ---------------------------------------------------------------------------
+   圆盘：CometDial 提供环与火星，数字仍用 1.2.0 的 mm:ss（秒级反馈是核心，
+   不能退化成分钟跳）。两者叠在同一个 300×300 容器里，位置天然对齐。
+   dial-deco 的两个装饰 iframe 与主环不同心，会看出重影，一并隐掉。
+   --------------------------------------------------------------------------- */
+body.has-bits .focus-text {
+    display: block !important;
+    z-index: 3;
+    font-size: 44px;
+    color: var(--accent);
+    pointer-events: none;
+}
+body.has-bits .comet-dial__readout { display: none !important; }
+body.has-bits .dial-deco { display: none !important; }
+
+/* SVG 进度环回来：CometDial 的 lit 是分钟级跳变，看不出秒级推进。
+   半径已对齐到 r=153（2π=961.33），两条环同心；轨道交给 SVG 的 .focus-bg。 */
+body.has-bits .focus-svg { display: block !important; }
+body.has-bits .comet-dial__track,
+body.has-bits .comet-dial__lit { display: none !important; }
+
+/* CometDial 与 SVG 必须叠在同一个 300×300 里。两者都是块级 300 高的话，
+   wrapper 会被撑到 600，圆盘整体往下跑、数字跑到环外面。 */
+body.has-bits .focus-wrapper {
+    width: 300px;
+    height: 300px;
+    margin: 4px auto 0;
+}
+body.has-bits .bits-dial,
+body.has-bits .focus-svg {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    width: 300px;
+    height: 300px;
+}
+
+/* 待机时 main.js 把 dashoffset 归 0，等于整圈都是"已完成"，看起来像一圈红箍。
+   进度只在专注中出现，待机只留浅色底环。 */
+body:not(.is-focusing) .focus-progress { opacity: 0; }
+body.is-focusing .focus-progress { opacity: 1; }
+body.has-bits .focus-text { font-size: 38px; }
+
+/* 圆盘是读数的地方，背景图透上来会盖过 4:35。在圆心压一层柔光，
+   卡片边缘仍然透，只有读数区干净。 */
+.hero {
+    background:
+        radial-gradient(300px 300px at 50% 44%, rgba(255, 252, 246, 0.94), rgba(255, 252, 246, 0.55) 68%, rgba(255, 252, 246, 0) 82%),
+        radial-gradient(420px 260px at 50% 0%, var(--accent-tint), transparent 70%);
+}
+body.night-mode .hero {
+    background:
+        radial-gradient(300px 300px at 50% 44%, rgba(30, 25, 20, 0.92), rgba(30, 25, 20, 0.5) 68%, rgba(30, 25, 20, 0) 82%),
+        radial-gradient(420px 260px at 50% 0%, var(--accent-tint), transparent 70%);
+}

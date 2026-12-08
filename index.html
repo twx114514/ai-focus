@@ -21,6 +21,15 @@
     <link rel="stylesheet" href="css/main.css">
     <!-- theme.css 必须排在 main.css 之后：它靠同名选择器覆盖硬编码色值 -->
     <link rel="stylesheet" href="css/theme.css">
+    <!-- refine.css 排在最后：统一字号、留白、控件与卡片，修复主色之外的所有"手感"问题 -->
+    <link rel="stylesheet" href="css/refine.css">
+    <!-- skin.css：玻璃、光斑、光标框、组件挂载位 -->
+    <link rel="stylesheet" href="css/skin.css">
+    <!-- uiverse 原文样式（夜日开关 / 两个 loader / 复选框） -->
+    <link rel="stylesheet" href="css/uiverse.css">
+    <link rel="stylesheet" href="css/qingyang.css">
+    <!-- React Bits 组件自带的样式（esbuild 打包时抽出来的原始 CSS） -->
+    <link rel="stylesheet" href="js/vendor/bits.css">
 </head>
 <body data-phase="noon" data-glass="on" data-motion="full">
     <!-- 粒子层（第 83/86/87/88 项）：在内容之上、遮罩之下，指针事件全关 -->
@@ -36,11 +45,17 @@
     <!-- 侧边栏导航 -->
     <div class="sidebar">
         <h1>珞珈·专注</h1>
-        <button class="nav-btn active" onclick="switchTab('tab-module1', this)">一 · AI 辅助</button>
-        <button class="nav-btn" onclick="switchTab('tab-module2', this)">二 · 防沉迷</button>
-        <button class="nav-btn" onclick="switchTab('tab-module4', this)">三 · 数据看板</button>
-        <button class="nav-btn" onclick="switchTab('tab-module5', this)">四 · 自我管理</button>
-        <button class="nav-btn" onclick="switchTab('tab-timetable', this)">五 · 课程表</button>
+        <p class="brand-sub">AI 专注助手 · 桌面版</p>
+        <button class="nav-btn active" data-idx="一" onclick="switchTab('tab-module1', this)">一 · AI 辅助</button>
+        <button class="nav-btn" data-idx="二" onclick="switchTab('tab-module2', this)">二 · 防沉迷</button>
+        <button class="nav-btn" data-idx="三" onclick="switchTab('tab-module4', this)">三 · 数据看板</button>
+        <button class="nav-btn" data-idx="四" onclick="switchTab('tab-module5', this)">四 · 自我管理</button>
+        <button class="nav-btn" data-idx="五" onclick="switchTab('tab-timetable', this)">五 · 课程表</button>
+
+        <!-- React Bits · LineSidebar（原组件，源码接入）。
+             挂载成功时上面的 nav-btn 会被 ui.js 隐藏，由它接管导航 -->
+        <div id="bits-sidebar" class="bits-sidebar"></div>
+
         <!-- 设置不属于五个模块，它是应用本身的配置。原来埋在「四 · 自我管理」
              最后，和等级、成就、语录挤在一页，一路往下滚能看到十几个控件，
              改一个开关要翻半屏，翻到最底下才看见保存按钮 -->
@@ -48,6 +63,10 @@
         <button class="nav-btn nav-btn-gear" onclick="switchTab('tab-settings', this)">
             <span class="nav-gear">⚙</span>设置
         </button>
+
+        <!-- uiverse 原文 · 夜日切换 -->
+        <div id="uiverse-night" class="uiverse-night"></div>
+
         <div class="status-bar">
             <div id="status-ai">状态：就绪</div>
             <div id="status-data">数据：本地存储</div>
@@ -60,7 +79,11 @@
 
         <!-- ================= 模块一 ================= -->
         <div id="tab-module1" class="tab-pane active">
-            <h2>模块一 · AI 智能决策与学习辅助</h2>
+            <header class="page-head">
+                <p class="page-kicker">模块一</p>
+                <h2>AI 智能决策与学习辅助</h2>
+                <p class="page-sub">拆解任务、AI 陪聊、记录分心 —— 全部在本机完成</p>
+            </header>
 
             <!-- 上手三步：新装打开是一张空看板加一句话，第一分钟就决定印象。
                  但不能做成挡路向导——它默认展开一次，收起后记住，三项都有了自己消失。
@@ -79,10 +102,12 @@
             <div id="daily-brief" class="daily-brief"></div>
 
             <div class="grid-2">
-                <!-- 番茄钟 -->
-                <div class="card focus-card" style="text-align:center;">
-                    <h3>入定修习</h3>
-                    <div id="paper-chip" class="paper-chip" style="display:none;">纸面模式 · 只计娱乐社交，其余照记不计数</div>
+                <!-- 番茄钟：一屏只留这一件事 -->
+                <div class="card hero" style="grid-column:1 / -1;">
+                    <div class="hero-top">
+                        <h3>入定修习</h3>
+                        <div id="paper-chip" class="paper-chip" style="display:none;">纸面模式 · 只计娱乐社交，其余照记不计数</div>
+                    </div>
 
                     <!-- 线香（第 96-98 项）：专注时点燃，香身随倒计时往下烧 -->
                     <div id="incense" class="incense" aria-hidden="true">
@@ -100,9 +125,13 @@
                     </div>
 
                     <div class="focus-wrapper" onclick="startPomodoro(this)">
-                        <svg class="focus-svg" width="200" height="200">
-                            <circle class="focus-bg" cx="100" cy="100" r="90"></circle>
-                            <circle class="focus-progress" id="focus-progress-circle" cx="100" cy="100" r="90"></circle>
+                        <!-- uiverse 原文 · 两个圆盘装饰（iframe 原样嵌入） -->
+                        <div id="dial-deco" class="dial-deco" aria-hidden="true"></div>
+                        <!-- React Bits · CometDial（原组件，源码接入） -->
+                        <div id="bits-dial" class="bits-dial"></div>
+                        <svg class="focus-svg" viewBox="0 0 340 340" width="300" height="300">
+                            <circle class="focus-bg" cx="170" cy="170" r="153"></circle>
+                            <circle class="focus-progress" id="focus-progress-circle" cx="170" cy="170" r="153"></circle>
                         </svg>
                         <div class="focus-text" id="focus-time-text">点击入定</div>
                     </div>
@@ -154,7 +183,7 @@
                         </div>
                         <div class="track-list" id="track-list"></div>
                     </div>
-                    <p style="color:#999;font-size:12px;margin-top:6px;display:none;" id="sound-tip"></p>
+                    <p style="color:var(--ink-3);font-size:12px;margin-top:6px;display:none;" id="sound-tip"></p>
 
                     <!-- 纸面模式：系统分不清「看纸质书」和「人走了」。
                          不给系统猜，交给用户声明——开了就只记娱乐/社交，
@@ -179,6 +208,17 @@
                         <button class="js-distract" onclick="logDistractionManually()">记一次分心</button>
                         <button class="mini-btn" onclick="toggleImmersive(true)">沉浸模式</button>
                     </div>
+                </div>
+
+                <!-- 今日三件事：解决"打开软件之后不知道先干哪个" -->
+                <div class="card" id="today-plan-card">
+                    <h3>今日三件事 <span class="card-h3-meta">（在任务行点「今」加入，最多三件）</span></h3>
+                    <div id="plan-warn"></div>
+                    <div id="today-plan-list" class="plan-list"></div>
+                    <!-- 有到期复习时在这儿提一句，点了滚到下面那张卡。
+                         复习卡在任务树后面，打开页面第一屏未必看得到；
+                         这一行是「今天还有件事没做」的提醒 -->
+                    <p id="plan-review-hint" class="plan-review-hint" style="display:none;"></p>
                 </div>
 
                 <!-- AI 拆解 -->
@@ -235,19 +275,8 @@
                 </div>
             </div>
 
-            <!-- 今日三件事：解决"打开软件之后不知道先干哪个" -->
-            <div class="card" id="today-plan-card">
-                <h3>今日三件事 <span style="font-weight:400;font-size:12px;color:#999;">（在任务行点「今」加入，最多三件）</span></h3>
-                <div id="plan-warn"></div>
-                <div id="today-plan-list" class="plan-list"></div>
-                <!-- 有到期复习时在这儿提一句，点了滚到下面那张卡。
-                     复习卡在任务树后面，打开页面第一屏未必看得到；
-                     这一行是「今天还有件事没做」的提醒 -->
-                <p id="plan-review-hint" class="plan-review-hint" style="display:none;"></p>
-            </div>
-
             <div class="card">
-                <h3>任务树 <span style="font-weight:400;font-size:12px;color:#999;">（点「专注」开做，点分钟数改预估，点 ＋ 加子任务）</span></h3>
+                <h3>任务树 <span class="card-h3-meta">（点「专注」开做，点分钟数改预估，点 ＋ 加子任务）</span></h3>
                 <div id="task-summary" class="task-summary"></div>
                 <div id="task-tree" class="task-tree">
                     <p class="empty-tip">还没有任务。上面输入目标，点「加入任务树」或「一键拆解」。</p>
@@ -261,7 +290,7 @@
                  现在紧跟任务树：做完 → 排复习 → 明天回来，一条动作链上的事 -->
             <div class="card" id="review-card">
                 <h3>复习 <span id="review-count" class="review-count"></span>
-                    <span style="font-weight:400;font-size:12px;color:#999;">（做完的任务到点回来一次）</span>
+                    <span class="card-h3-meta">（做完的任务到点回来一次）</span>
                 </h3>
                 <div id="review-list" class="review-list"></div>
                 <details id="review-future" class="review-future" style="display:none;">
@@ -276,7 +305,7 @@
                     <button onclick="startBreathing()">焦虑呼吸引导</button>
                     <button onclick="analyzeEmotion()">情绪文字自查</button>
                 </div>
-                <p style="font-size:12px;color:#999;margin-top:10px;">
+                <p style="font-size:12px;color:var(--ink-3);margin-top:10px;">
                     只分析你输入的文字，不读摄像头、不录音，也不是医学判断。
                 </p>
 
@@ -285,7 +314,7 @@
                     <div id="breath-stage" style="height:152px;display:flex;align-items:center;justify-content:center;">
                         <div id="breath-circle" style="width:80px;height:80px;background:#91cc75;border-radius:50%;transition:transform 4s ease-in-out, background-color .4s ease;display:flex;justify-content:center;align-items:center;color:white;">吸气</div>
                     </div>
-                    <p id="breath-text" style="color:#666;margin-top:6px;font-size:14px;">跟随圆圈，慢慢放松...</p>
+                    <p id="breath-text" style="color:var(--ink-2);margin-top:6px;font-size:14px;">跟随圆圈，慢慢放松...</p>
                     <button id="breath-stop" class="mini-btn" onclick="stopBreathing()" style="margin-top:14px;">退出</button>
                 </div>
 
@@ -303,18 +332,22 @@
 
         <!-- ================= 模块二 ================= -->
         <div id="tab-module2" class="tab-pane">
-            <h2>模块二 · 防沉迷与系统级监控</h2>
+            <header class="page-head">
+                <p class="page-kicker">模块二</p>
+                <h2>防沉迷与系统级监控</h2>
+                <p class="page-sub">只看你切到了哪个程序，不看里面的内容</p>
+            </header>
 
             <div class="card" style="border-left:4px solid #b9b0a2;">
                 <h3>这一页在看什么</h3>
-                <p style="font-size:13px;line-height:1.9;color:#666;margin:0;">
+                <p style="font-size:13px;line-height:1.9;color:var(--ink-2);margin:0;">
                     只看得到你切到了哪个程序，看不到里面的内容。娱乐、社交、长时间离开电脑算分心，切到 Word、PDF、编辑器不算。
                 </p>
             </div>
 
             <!-- 网页哨兵：数据来自浏览器扩展，不是应用自己偷看的 -->
             <div class="card">
-                <h3>网页哨兵 <span style="font-weight:400;font-size:12px;color:#999;">（可选 · 装了更准）</span></h3>
+                <h3>网页哨兵 <span class="card-h3-meta">（可选 · 装了更准）</span></h3>
                 <p style="font-size:12px;color:var(--ink-3);margin:0 0 10px;line-height:1.8;">
                     <b>只在专注期间记录。</b>
                 </p>
@@ -375,7 +408,7 @@
                     三种都写进记录，区别只在算不算一次分心。
                 </p>
 
-                <p style="font-size:12px;color:#999;margin-top:10px;">
+                <p style="font-size:12px;color:var(--ink-3);margin-top:10px;">
                     只收域名、标题、停留秒数，不收正文和输入框内容。
                 </p>
             </div>
@@ -397,7 +430,7 @@
                 </div>
 
                 <div class="card">
-                    <h3>最常去哪儿 <span style="font-weight:400;font-size:12px;color:#999;">（近 7 天，按站点或软件计）</span></h3>
+                    <h3>最常去哪儿 <span class="card-h3-meta">（近 7 天，按站点或软件计）</span></h3>
                     <ul id="top3-list" class="top3-list">
                         <li class="empty-tip">近 7 天没有分心记录。</li>
                     </ul>
@@ -420,10 +453,10 @@
                     <button onclick="saveThresholds()">保存阈值</button>
                     <span id="threshold-tip" class="th-tip"></span>
                 </div>
-                <p style="font-size:12px;color:#999;margin-top:10px;">
+                <p style="font-size:12px;color:var(--ink-3);margin-top:10px;">
                     默认 15 / 60 秒。调低更敏感，浏览器那条必须比前者宽，所以这处仍要手动保存。
                 </p>
-                <p style="font-size:12px;color:#999;margin-top:6px;">
+                <p style="font-size:12px;color:var(--ink-3);margin-top:6px;">
                     「离开电脑」另算一条：不碰键鼠超过
                     <b id="away-sec-hint">300</b> 秒（约 <b id="away-min-hint">5</b> 分钟）记一次。
                 </p>
@@ -432,7 +465,11 @@
 
         <!-- ================= 模块三 ================= -->
         <div id="tab-module4" class="tab-pane">
-            <h2>模块三 · 数据沉淀与复盘看板</h2>
+            <header class="page-head">
+                <p class="page-kicker">模块三</p>
+                <h2>数据沉淀与复盘看板</h2>
+                <p class="page-sub">每一格数字都来自真实的专注记录，导出后能逐条对上</p>
+            </header>
 
             <div class="card data-highlight">
                 <div class="data-item">
@@ -515,7 +552,7 @@
                     <!-- 隐藏的文件选择器，由「导入 JSON」按钮触发 -->
                     <input type="file" id="import-json-file" accept=".json,application/json" style="display:none"
                            onchange="onImportFileChange(this)">
-                    <p style="font-size:12px;color:#999;margin-bottom:12px;">
+                    <p style="font-size:12px;color:var(--ink-3);margin-bottom:12px;">
                         JSON 换电脑搬数据，CSV 进 Excel。导入按 id 合并，不覆盖已有记录。
                     </p>
                     <div id="billing-diary" class="billing-diary">今日暂无修习账单。</div>
@@ -524,7 +561,7 @@
                 <div class="card">
                     <h3>本月打卡</h3>
                     <div id="calendar-box" class="calendar-box"></div>
-                    <p style="font-size:12px;color:#999;margin-top:12px;">
+                    <p style="font-size:12px;color:var(--ink-3);margin-top:12px;">
                         只有真正完成的专注才点亮，中断的那次不算。
                     </p>
                 </div>
@@ -546,22 +583,26 @@
 
         <!-- ================= 模块四 ================= -->
         <div id="tab-module5" class="tab-pane">
-            <h2>模块四 · 自我管理与协同监督</h2>
+            <header class="page-head">
+                <p class="page-kicker">模块四</p>
+                <h2>自我管理与协同监督</h2>
+                <p class="page-sub">等级、连续打卡、成就与复习队列</p>
+            </header>
 
             <div class="grid-2">
                 <div class="card">
                     <h3>修习等级</h3>
-                    <p style="font-size:13px;color:#666;">
-                        当前：<b id="level-name" style="color:#c84b31;font-size:16px;">初学</b>
+                    <p style="font-size:13px;color:var(--ink-2);">
+                        当前：<b id="level-name" style="color:var(--accent);font-size:16px;">初学</b>
                         ｜累计 <b id="level-total">0</b> 分钟
                     </p>
                     <div class="progress-bg" style="margin:12px 0;">
                         <div id="level-bar" class="progress-fill"></div>
                     </div>
-                    <p id="level-next" style="font-size:12px;color:#999;">距下一级还差 300 分钟</p>
+                    <p id="level-next" style="font-size:12px;color:var(--ink-3);">距下一级还差 300 分钟</p>
 
-                    <p style="margin-top:18px;font-size:13px;color:#666;">
-                        连续打卡：<b id="streak-days" style="color:#c84b31;font-size:16px;">0</b> 天
+                    <p style="margin-top:18px;font-size:13px;color:var(--ink-2);">
+                        连续打卡：<b id="streak-days" style="color:var(--accent);font-size:16px;">0</b> 天
                     </p>
                     <!-- 补签卡入口。Store.useStreakCard() 一直有方法、streak.cards 一直有数据，
                          但界面上没有地方点，等于这个功能不存在 -->
@@ -650,7 +691,11 @@
              搬出来单独一栏，并且取消「保存」按钮：改完就落盘。
              输入框在回车或失焦时生效，勾选框、下拉、颜色是即时生效。 -->
         <div id="tab-settings" class="tab-pane">
-            <h2>设置</h2>
+            <header class="page-head">
+                <p class="page-kicker">应用</p>
+                <h2>设置</h2>
+                <p class="page-sub">节奏、提醒、外观与数据 —— 改完即时生效</p>
+            </header>
 
             <div class="settings-bar">
                 <span class="settings-bar-dot" aria-hidden="true"></span>
@@ -926,7 +971,11 @@
 
         <!-- ================= 课程表 ================= -->
         <div id="tab-timetable" class="tab-pane">
-            <h2>课程表</h2>
+            <header class="page-head">
+                <p class="page-kicker">模块五</p>
+                <h2>课程表 · 自己填，不联网</h2>
+                <p class="page-sub">手工加课、导入 .ics，或从教务页拉全学期</p>
+            </header>
 
             <div class="card">
                 <h3><span id="tt-title">本周课表</span></h3>
@@ -1122,7 +1171,7 @@
             </div>
 
             <div class="card">
-                <h3>全部课程 <span id="tt-count" style="font-weight:400;font-size:12px;color:#999;"></span></h3>
+                <h3>全部课程 <span id="tt-count" class="card-h3-meta"></span></h3>
                 <div id="tt-list" class="log-list">
                     <p class="empty-tip">还没有课。上面粘贴一张表，或者手动加一门。</p>
                 </div>
@@ -1148,26 +1197,26 @@
     </div>
 
     <div id="restore-modal" class="modal-overlay">
-        <div class="modal-content" style="border-color:#c84b31;">
-            <h3 style="color:#c84b31;">心流复原卡</h3>
+        <div class="modal-content" style="border-color:var(--accent);">
+            <h3 style="color:var(--accent);">心流复原卡</h3>
             <p>你上一次专注的是：</p>
             <div id="restore-task-name" class="restore-task-box">暂无任务</div>
-            <p style="font-size:13px;color:#666;">闭上眼睛，吸气 3 秒，呼气 3 秒。然后继续。</p>
+            <p style="font-size:13px;color:var(--ink-2);">闭上眼睛，吸气 3 秒，呼气 3 秒。然后继续。</p>
             <button class="btn-red" onclick="document.getElementById('restore-modal').style.display='none'">我已平复</button>
         </div>
     </div>
 
     <div id="poster-modal" class="modal-overlay">
-        <div class="modal-content" style="border-color:#c84b31;width:400px;">
-            <h3 id="poster-title" style="color:#c84b31;">修习海报</h3>
-            <p id="poster-sub" style="font-size:12px;color:#999;margin-top:4px;">750 × 1334，已按朋友圈竖版比例绘制</p>
+        <div class="modal-content" style="border-color:var(--accent);width:400px;">
+            <h3 id="poster-title" style="color:var(--accent);">修习海报</h3>
+            <p id="poster-sub" style="font-size:12px;color:var(--ink-3);margin-top:4px;">750 × 1334，已按朋友圈竖版比例绘制</p>
             <img id="poster-preview" alt="海报预览"
                  style="width:100%;display:block;margin:12px 0;border:1px solid #e6ddcc;border-radius:4px;background:#f4f1e8;">
             <div class="btn-group">
                 <button class="btn-blue" onclick="savePoster()">保存 PNG</button>
                 <button onclick="closePoster()">关闭</button>
             </div>
-            <p id="poster-save-tip" style="font-size:12px;color:#999;margin-top:8px;"></p>
+            <p id="poster-save-tip" style="font-size:12px;color:var(--ink-3);margin-top:8px;"></p>
         </div>
     </div>
 
@@ -1194,6 +1243,14 @@
     <script src="js/audio.js"></script>
     <script src="js/atmosphere.js"></script>
     <script src="js/main.js"></script>
+
+    <!-- 第三方 UI 组件：React Bits（侧栏 / 圆盘 / 拆解动效）、uiverse 原文组件 -->
+    <script src="js/vendor/bits.js"></script>
+    <script src="js/vendor/uiverse.js"></script>
+    <!-- ui.js 是胶水层：挂载组件、光标框、夜日开关、复选框美化。
+         必须排在 main.js 之后——它要读 isFocusing / focusState / Store -->
+    <script src="js/ui.js"></script>
+
     <script src="js/webreport.js"></script>
     <script src="js/ai-panel.js"></script>
     <script src="js/prompts.js"></script>
